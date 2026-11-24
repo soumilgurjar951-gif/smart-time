@@ -13,6 +13,7 @@ import {
   ArrowRight,
   Sparkles,
   Clock,
+  GraduationCap,
 } from 'lucide-react';
 import StatCard from '../../components/common/StatCard';
 import Button from '../../components/common/Button';
@@ -59,11 +60,7 @@ export default function HodDashboard() {
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 relative z-10">
           <div className="flex items-center gap-4">
             <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-white p-2 shadow-lg shrink-0 flex items-center justify-center">
-              <img
-                src="/cdgi-logo.png"
-                alt="CDGI Logo"
-                className="w-full h-full object-contain"
-              />
+              <GraduationCap className="w-10 h-10 text-electric-600" />
             </div>
             <div>
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 text-electric-100 text-xs font-semibold backdrop-blur-xs mb-2">

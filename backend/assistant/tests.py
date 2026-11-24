@@ -189,16 +189,15 @@ class CurrentClassTests(AssistantBaseTestCase):
         data = response.json()
         self.assertEqual(data["my_current"]["subject_name"], self.subject_os.name)
         self.assertEqual(data["my_current"]["remaining_minutes"], "30 minutes")
-        # The plain faculty has no access rows: Section B must stay hidden.
-        sections = {s["section"] for s in data["sections"]}
-        self.assertEqual(sections, {"A"})
+        # Module 3: no section-level data for faculty — sections stay empty.
+        self.assertEqual(data["sections"], [])
 
-    def test_coordinator_scope_is_limited_to_their_class(self):
+    def test_coordinator_sees_no_sections(self):
+        """A coordinator designation opens no class data at all (Module 3)."""
         self._lecture(self.entry_b1)
         self.authenticate(self.coord_user)
         response = self.client.get("/api/assistant/context/")
-        sections = {s["section"] for s in response.json()["sections"]}
-        self.assertEqual(sections, {"A"})
+        self.assertEqual(response.json()["sections"], [])
 
     def test_weekend_state(self):
         self.authenticate(self.hod)
@@ -244,7 +243,8 @@ class TimetableAssistantTests(AssistantBaseTestCase):
         text = response.json()["text"]
         self.assertNotIn("Section B", text)  # rows never leak
 
-    def test_authorized_faculty_can_query_granted_class(self):
+    def test_faculty_with_grant_still_cannot_query_section(self):
+        """A ClassFacultyAccess grant never reopens section queries (Module 3)."""
         ClassFacultyAccess.objects.create(
             faculty=self.teacher, department_class=self.class_b, granted_by=self.hod
         )
@@ -253,7 +253,9 @@ class TimetableAssistantTests(AssistantBaseTestCase):
         response = self.client.post(
             "/api/assistant/query/", {"message": "B section ka schedule dikhao"}, format="json"
         )
-        self.assertIn("Section B", response.json()["text"])
+        text = response.json()["text"]
+        self.assertNotIn("Section B", text)
+        self.assertNotIn("CSIT-201", text)
 
     def test_faculty_substitution_is_reported(self):
         now = timezone.localtime()
@@ -318,18 +320,20 @@ class AttendanceAssistantTests(AssistantBaseTestCase):
         # A student with a single marked record at 0% is flagged low.
         self.assertIn("Student Two", data["text"])
 
-    def test_coordinator_sees_own_class_students_only(self):
+    def test_coordinator_cannot_pull_class_attendance(self):
         AttendanceRecord.objects.create(
             lecture=self.lecture_a1, roster=self.roster, status=AttendanceRecord.Status.PRESENT, marked_by=self.hod
         )
+        # Module 3: coordinator designation → no class attendance, no students.
         self.authenticate(self.coord_user)
         response = self.client.post(
             "/api/assistant/query/", {"message": "Section A attendance percentage?"}, format="json"
         )
         data = response.json()
         self.assertEqual(data["intent"], "attendance_percentage")
-        self.assertEqual(data["data"]["total_records"], 1)
-        self.assertEqual([s["roll_number"] for s in data["data"]["students"]], ["CSITA01"])
+        self.assertIsNone(data["data"])
+        self.assertNotIn("Student One", data["text"])
+        self.assertNotIn("CSITA01", data["text"])
 
     def test_regular_faculty_cannot_pull_other_class_attendance(self):
         AttendanceRecord.objects.create(

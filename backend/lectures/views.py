@@ -2,7 +2,6 @@ from datetime import datetime, timedelta
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Q
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -11,7 +10,6 @@ from accounts.permissions import IsProfileApproved
 from rest_framework.response import Response
 
 from accounts.permissions import IsHOD
-from classes import permissions as class_perms
 from faculty.models import FacultyProfile
 from lectures.models import (
     AcademicYear,
@@ -166,18 +164,15 @@ class LectureViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         qs = Lecture.objects.select_related("subject", "assigned_faculty", "assigned_faculty__user")
         user = self.request.user
-        if user.is_hod:
+        if getattr(user, "is_hod", False):
             return qs
         profile = getattr(user, "faculty_profile", None)
         if not profile:
             return qs.none()
-        # Spec: faculty can access only explicitly authorized classes. Own
-        # records inside an authorized class always show; records with no
-        # class unit linked (legacy data) show to their owner only.
-        ids = class_perms.accessible_class_ids(user)
-        return qs.filter(
-            Q(assigned_faculty=profile) & (Q(academic_class_id__in=ids) | Q(academic_class__isnull=True))
-        )
+        # HOD-only class data (Module 3): a faculty member never receives the
+        # section's lecture list. Their own assigned lectures stay visible as
+        # personal data ("My lectures"), which carries no student records.
+        return qs.filter(assigned_faculty=profile)
 
     def get_permissions(self):
         if self.action in {"create", "destroy"}:
@@ -243,17 +238,15 @@ class TimetableEntryViewSet(viewsets.ModelViewSet):
         qs = TimetableEntry.objects.select_related(
             "section", "subject", "faculty", "faculty__user", "time_slot", "academic_year"
         )
-        if self.request.user.is_hod:
+        if getattr(self.request.user, "is_hod", False):
             return qs
         profile = getattr(self.request.user, "faculty_profile", None)
         if not profile:
             return qs.none()
-        # Faculty can view only schedules of classes they are authorized to
-        # access (their own rows in legacy/unlinked classes still show).
-        ids = class_perms.accessible_class_ids(self.request.user)
-        return qs.filter(
-            Q(faculty=profile) & (Q(academic_class_id__in=ids) | Q(academic_class__isnull=True))
-        )
+        # HOD-only class timetable (Module 3): faculty receive only their own
+        # assigned slots ("My timetable"), never the complete Section A or
+        # Section B grid.
+        return qs.filter(faculty=profile)
 
     def get_permissions(self):
         if self.action in {"create", "update", "partial_update", "destroy"}:

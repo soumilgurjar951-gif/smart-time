@@ -1,23 +1,27 @@
-"""Class-scoped APIs.
+"""Class-scoped APIs (Section A / Section B).
 
-Every sub-endpoint validates class access on the backend for every request:
-    GET    /api/classes/                       (faculty: only granted classes)
+HOD-ONLY (Module 3): every endpoint below is deny-by-default and validates
+HOD authorization on the backend for every request. Faculty, class
+coordinators and any other designation receive 403 for all of them — the
+restriction is enforced in the backend, never by hiding frontend navigation.
+
+    GET    /api/classes/                       (HOD only — section-level data)
     POST   /api/classes/                       (HOD only)
     PUT    /api/classes/{class_id}/            (HOD only)
     DELETE /api/classes/{class_id}/            (HOD only)
-    GET    /api/classes/{class_id}/dashboard/
-    GET    /api/classes/{class_id}/timetable/
-    GET    /api/classes/{class_id}/attendance/
-    GET    /api/classes/{class_id}/faculty/
-    GET    /api/classes/{class_id}/reports/
-    GET|POST /api/classes/{class_id}/subjects/
-    POST   /api/classes/{class_id}/faculty-access/           (HOD only)
-    GET    /api/classes/{class_id}/faculty-access/           (HOD only)
+    GET    /api/classes/{class_id}/dashboard/  (HOD only)
+    GET    /api/classes/{class_id}/timetable/  (HOD only)
+    GET    /api/classes/{class_id}/attendance/ (HOD only)
+    GET    /api/classes/{class_id}/faculty/    (HOD only)
+    GET    /api/classes/{class_id}/reports/    (HOD only)
+    GET|POST /api/classes/{class_id}/subjects/ (HOD only)
+    POST   /api/classes/{class_id}/faculty-access/              (HOD only)
+    GET    /api/classes/{class_id}/faculty-access/              (HOD only)
     DELETE /api/classes/{class_id}/faculty-access/{access_id}/  (HOD only)
-    GET    /api/classes/{class_id}/coordinator/              (any user with class access)
-    POST   /api/classes/{class_id}/coordinator/              (HOD only — assign)
-    DELETE /api/classes/{class_id}/coordinator/              (HOD only — remove)
-    GET    /api/classes/summary/                (HOD only — explicit cross-class summary)
+    GET    /api/classes/{class_id}/coordinator/                 (HOD only)
+    POST   /api/classes/{class_id}/coordinator/                 (HOD only — assign)
+    DELETE /api/classes/{class_id}/coordinator/                 (HOD only — remove)
+    GET    /api/classes/summary/                (HOD only — cross-class summary)
 """
 
 from datetime import date, timedelta
@@ -96,13 +100,10 @@ class DepartmentViewSet(viewsets.ModelViewSet):
         return super().get_permissions()
 
     def get_queryset(self):
-        if self.request.user.is_hod:
+        if getattr(self.request.user, "is_hod", False):
             return self.queryset
-        ids = class_perms.accessible_class_ids(self.request.user)
-        if not ids:
-            return self.queryset.none()
-        dept_ids = AcademicClass.objects.filter(pk__in=ids).values("department_id")
-        return self.queryset.filter(pk__in=dept_ids)
+        # Deny-by-default: department listings expose class structure.
+        return self.queryset.none()
 
 
 class ClassViewSet(viewsets.ModelViewSet):
@@ -118,13 +119,16 @@ class ClassViewSet(viewsets.ModelViewSet):
         qs = AcademicClass.objects.select_related("department", "academic_year").annotate(
             subject_count=Count("subjects", distinct=True)
         )
-        if self.request.user.is_hod:
+        if getattr(self.request.user, "is_hod", False):
             return qs
-        ids = class_perms.accessible_class_ids(self.request.user)
-        return qs.filter(pk__in=ids)
+        # Deny-by-default: section-level information is HOD-only.
+        return qs.none()
 
     def get_permissions(self):
         if self.action in {"create", "update", "partial_update", "destroy"}:
+            return [IsHOD()]
+        if self.action in {"list", "retrieve"} and not getattr(self.request.user, "is_hod", False):
+            # The class list itself is section-level information (Module 3).
             return [IsHOD()]
         return super().get_permissions()
 
@@ -517,11 +521,8 @@ class ClassViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
                 )
 
-        # GET: HOD sees everything for the class; faculty see only their own row.
+        # GET: HOD only — `_class_object_for_user` already denies everyone else.
         qs = cls.faculty_accesses.select_related("faculty", "granted_by")
-        if not request.user.is_hod:
-            profile = getattr(request.user, "faculty_profile", None)
-            qs = qs.filter(faculty=profile, is_active=True)
         return Response(ClassFacultyAccessSerializer(qs, many=True).data)
 
     @action(
@@ -562,7 +563,10 @@ class ClassViewSet(viewsets.ModelViewSet):
     def coordinator(self, request, pk=None):
         """Get / assign (HOD) / remove (HOD) the class coordinator.
 
-        GET    /api/classes/{class_id}/coordinator/   (any user with class access)
+        HOD-only for every method (Module 3): a coordinator designation never
+        grants Section A / Section B class access by itself.
+
+        GET    /api/classes/{class_id}/coordinator/   (HOD only)
         POST   /api/classes/{class_id}/coordinator/   {"faculty": <faculty_id>} (HOD only)
         DELETE /api/classes/{class_id}/coordinator/   (HOD only)
         """
@@ -705,12 +709,6 @@ class ClassViewSet(viewsets.ModelViewSet):
         if request.method == "POST":
             return self.access_request_create(request, pk=pk)
         qs = AccessRequest.objects.filter(department_class=cls)
-        if not request.user.is_hod:
-            profile = getattr(request.user, "faculty_profile", None)
-            if profile and not ClassCoordinator.objects.filter(
-                faculty=profile, department_class=cls, is_active=True
-            ).exists():
-                qs = qs.filter(requester=request.user)
         return Response(AccessRequestSerializer(qs, many=True, context={"request": request}).data)
 
     @action(
@@ -725,17 +723,10 @@ class ClassViewSet(viewsets.ModelViewSet):
             raise NotFound("Access request not found for this class.")
         if access_request.status != AccessRequest.Status.PENDING:
             raise ValidationError({"detail": "Only pending access requests can be approved."})
-        coordinator = (
-            ClassCoordinator.objects.filter(department_class=cls, is_active=True)
-            .select_related("faculty__user")
-            .first()
-        )
-        allowed = request.user.is_hod or (
-            coordinator is not None
-            and coordinator.faculty.user_id == request.user.id
-        )
-        if not allowed:
-            raise PermissionDenied("Only the assigned class coordinator can approve access requests.")
+        # `_class_object_for_user` already restricted this to the HOD; the
+        # coordinator designation grants no class authority (Module 3).
+        if not request.user.is_hod:
+            raise PermissionDenied("Only the HOD can approve access requests.")
 
         grant = AccessGrant.objects.create(
             holder_user=access_request.requester,
@@ -788,17 +779,10 @@ class ClassViewSet(viewsets.ModelViewSet):
             raise NotFound("Access request not found for this class.")
         if access_request.status != AccessRequest.Status.PENDING:
             raise ValidationError({"detail": "Only pending access requests can be rejected."})
-        coordinator = (
-            ClassCoordinator.objects.filter(department_class=cls, is_active=True)
-            .select_related("faculty__user")
-            .first()
-        )
-        allowed = request.user.is_hod or (
-            coordinator is not None
-            and coordinator.faculty.user_id == request.user.id
-        )
-        if not allowed:
-            raise PermissionDenied("Only the assigned class coordinator can reject access requests.")
+        # `_class_object_for_user` already restricted this to the HOD; the
+        # coordinator designation grants no class authority (Module 3).
+        if not request.user.is_hod:
+            raise PermissionDenied("Only the HOD can reject access requests.")
 
         access_request.status = AccessRequest.Status.REJECTED
         access_request.decided_by = request.user

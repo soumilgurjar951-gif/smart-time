@@ -35,15 +35,29 @@ class AttendanceRoster(models.Model):
 
 
 class AttendanceRecord(models.Model):
+    """One student's mark for one lecture (Module 4).
+
+    Statuses:
+    - PRESENT / ABSENT / ON_LEAVE: final marks.
+    - PENDING: explicitly parked — a pending mark is NEVER converted to
+      ABSENT by any job, report or bulk action; only a human decision (or a
+      later correction) changes it.
+    - CORRECTION_REQUESTED: the mark is disputed and awaiting HOD resolution;
+      the previously submitted status is preserved in the audit trail.
+    """
+
     class Status(models.TextChoices):
         PRESENT = "PRESENT", "Present"
         ABSENT = "ABSENT", "Absent"
         ON_LEAVE = "ON_LEAVE", "On Leave"
+        PENDING = "PENDING", "Pending"
+        CORRECTION_REQUESTED = "CORRECTION_REQUESTED", "Correction Requested"
 
     lecture = models.ForeignKey("lectures.Lecture", on_delete=models.CASCADE, related_name="attendance_records")
     roster = models.ForeignKey(AttendanceRoster, on_delete=models.PROTECT, related_name="attendance_records")
-    status = models.CharField(max_length=16, choices=Status.choices)
+    status = models.CharField(max_length=24, choices=Status.choices)
     remarks = models.CharField(max_length=255, blank=True)
+    correction_reason = models.CharField(max_length=255, blank=True)
     marked_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,

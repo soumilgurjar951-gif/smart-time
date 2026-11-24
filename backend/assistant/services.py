@@ -5,11 +5,17 @@ Asia/Kolkata timezone. The assistant never invents data: when something is not
 available (no lecture occurrence created yet, missing room, unmarked
 attendance) the response says so explicitly instead of guessing.
 
-Scoping mirrors the existing ODRMS permission model (classes/permissions.py):
-- HOD sees the whole department (both sections).
-- Class coordinators see their assigned class plus their own teaching rows.
-- Other faculty see their own assigned lectures/rows plus classes with an
-  ACTIVE ClassFacultyAccess granted by the HOD.
+Access scoping mirrors classes/permissions.py exactly — the chatbot applies
+the SAME restrictions as the REST APIs (Module 6 + Module 3):
+
+- HOD: the whole department — both sections, full timetables, class
+  attendance aggregates, per-student detail, faculty availability.
+- Everyone else (faculty, class coordinators, any other designation): NO
+  Section A / Section B class data at all. They only ever receive their own
+  personal rows — their own assigned lectures, their own tasks, their own
+  notifications and their own attendance-submission status. Class rosters,
+  absent-student lists, section analytics and complete section timetables
+  are never returned, because the backend filters them out before rendering.
 """
 
 from datetime import date, timedelta
@@ -18,15 +24,19 @@ from django.conf import settings
 from django.db.models import Count, Q
 from django.utils import timezone
 
-from classes import permissions as class_perms
 from classes.models import AcademicClass, ClassCoordinator
-from lectures.models import Lecture, TimeSlot, TimetableEntry
+from lectures.models import Lecture, TimetableEntry
 from attendance.models import AttendanceRecord
 from notifications.models import Notification
 from tasks.models import DepartmentTask
 
 BREAK_PERIOD = 0
 WEEKDAY_VALUES = TimetableEntry.Weekday.values  # MONDAY..FRIDAY
+
+
+def is_hod(user):
+    """Single source of truth for the assistant's HOD gate."""
+    return bool(user is not None and getattr(user, "is_authenticated", False) and getattr(user, "is_hod", False))
 
 
 # ---------------------------------------------------------------------------
@@ -91,57 +101,45 @@ def teaching_class_ids(user):
 
 
 def visible_class_ids(user):
-    """Classes whose schedule the user may query through the assistant."""
-    if getattr(user, "is_hod", False):
+    """Classes whose schedule the user may query through the assistant.
+
+    HOD-only (Module 3): a coordinator designation or a teaching assignment
+    never opens a section's class data.
+    """
+    if is_hod(user):
         return list(
             AcademicClass.objects.filter(is_active=True).values_list("id", flat=True)
         )
-    ids = set(class_perms.accessible_class_ids(user))
-    ids.update(coordinator_class_ids(user))
-    ids.update(teaching_class_ids(user))
-    return sorted(ids)
+    return []
 
 
 def detail_class_ids(user):
-    """Classes for which per-student attendance detail may be shown."""
-    if getattr(user, "is_hod", False):
+    """Classes for which per-student attendance detail may be shown (HOD only)."""
+    if is_hod(user):
         return list(
             AcademicClass.objects.filter(is_active=True).values_list("id", flat=True)
         )
-    from classes.models import ClassFacultyAccess
-
-    view_perm = ClassFacultyAccess.Permission.VIEW
-    ids = set(coordinator_class_ids(user))
-    ids.update(class_perms.accessible_class_ids(user, [view_perm]))
-    return sorted(ids)
+    return []
 
 
 def scoped_classes(user):
+    """Active classes in the user's scope — HOD only, empty for everybody else."""
+    if not is_hod(user):
+        return []
     qs = AcademicClass.objects.filter(is_active=True).select_related("department")
-    ids = visible_class_ids(user)
-    return list(qs.filter(pk__in=ids).order_by("section"))
+    return list(qs.order_by("section"))
 
 
 def can_view_class(user, department_class):
-    """Assistant-level view check: explicit class access OR own teaching rows."""
-    if getattr(user, "is_hod", False):
-        return True
-    profile = getattr(user, "faculty_profile", None)
-    if profile and (
-        TimetableEntry.objects.filter(faculty=profile, academic_class=department_class).exists()
-        or Lecture.objects.filter(
-            assigned_faculty=profile, academic_class=department_class
-        ).exists()
-    ):
-        return True
-    return class_perms.user_can_access_class(user, department_class)
+    """Class-level view check: the HOD and nobody else (Module 3)."""
+    return is_hod(user)
 
 
 def assert_can_view_class(user, department_class):
     from rest_framework.exceptions import PermissionDenied
 
     if not can_view_class(user, department_class):
-        raise PermissionDenied("You are not authorized to view this class's schedule.")
+        raise PermissionDenied("Only the HOD can view Section A and Section B class schedules.")
 
 
 # ---------------------------------------------------------------------------
@@ -160,6 +158,8 @@ def lecture_payload(lecture):
         "classroom": lecture.classroom,
         "lecture_type": lecture.lecture_type,
         "topic": lecture.topic or None,
+        "batch": getattr(lecture, "batch", "") or None,
+        "block": getattr(lecture, "block", "") or None,
         "start_time": fmt_time(lecture.start_time),
         "end_time": fmt_time(lecture.end_time),
         "status": lecture.status,
@@ -182,6 +182,8 @@ def entry_payload(entry):
         "period_number": entry.time_slot.period_number,
         "classroom": entry.classroom,
         "lecture_type": entry.lecture_type,
+        "batch": getattr(entry, "batch", "") or None,
+        "block": getattr(entry, "block", "") or None,
         "start_time": fmt_time(entry.time_slot.start_time),
         "end_time": fmt_time(entry.time_slot.end_time),
     }
@@ -203,27 +205,44 @@ def minutes_between(now_dt, target_time):
 # current / next class detection
 # ---------------------------------------------------------------------------
 def day_lectures(user, day):
-    """Real Lecture occurrences for a date, restricted to the user's scope."""
-    ids = visible_class_ids(user)
-    qs = (
-        Lecture.objects.filter(date=day, academic_class_id__in=ids)
-        .select_related("subject", "assigned_faculty", "timetable_entry__faculty", "academic_class")
-        .order_by("start_time", "section")
-    )
+    """Real Lecture occurrences for a date, restricted to the user's scope.
+
+    HOD: every lecture in the department. Anyone else: only the lectures
+    assigned to them personally (their own teaching duty — no student data).
+    """
+    if is_hod(user):
+        qs = Lecture.objects.filter(date=day)
+    else:
+        profile = getattr(user, "faculty_profile", None)
+        if not profile:
+            return []
+        qs = Lecture.objects.filter(date=day, assigned_faculty=profile)
+    qs = qs.select_related(
+        "subject", "assigned_faculty", "timetable_entry__faculty", "academic_class"
+    ).order_by("start_time", "section")
     return list(qs)
 
 
 def day_entries(user, day):
-    """Weekly-grid TimetableEntry rows for a date's weekday, in scope."""
+    """Weekly-grid TimetableEntry rows for a date's weekday, in scope.
+
+    HOD: the complete grid of both sections. Anyone else: only the slots the
+    backend has assigned to them personally — the full Section A / Section B
+    timetable is HOD-only (Module 2 + Module 3).
+    """
     weekday = weekday_name_for(day)
     if not weekday:
         return []
-    ids = visible_class_ids(user)
-    qs = (
-        TimetableEntry.objects.filter(weekday=weekday, academic_class_id__in=ids)
-        .select_related("subject", "faculty", "time_slot", "section", "academic_class")
-        .order_by("time_slot__period_number", "section__code")
-    )
+    if is_hod(user):
+        qs = TimetableEntry.objects.filter(weekday=weekday)
+    else:
+        profile = getattr(user, "faculty_profile", None)
+        if not profile:
+            return []
+        qs = TimetableEntry.objects.filter(weekday=weekday, faculty=profile)
+    qs = qs.select_related(
+        "subject", "faculty", "time_slot", "section", "academic_class"
+    ).order_by("time_slot__period_number", "section__code")
     return list(qs)
 
 
@@ -322,14 +341,14 @@ def section_state(user, department_class, now_dt):
 
 
 def next_day_with_schedule(user, start_day, limit=7):
-    """First day after `start_day` (exclusive) that has scheduled lectures."""
+    """First day after `start_day` (exclusive) that has scheduled lectures
+    inside the user's own scope (department-wide for the HOD)."""
     for offset in range(1, limit + 1):
         day = start_day + timedelta(days=offset)
         weekday = weekday_name_for(day)
         if not weekday:
             continue
-        ids = visible_class_ids(user)
-        if TimetableEntry.objects.filter(weekday=weekday, academic_class_id__in=ids).exists():
+        if day_entries(user, day):
             return day, weekday
     return None, None
 
@@ -366,7 +385,9 @@ def current_context(user):
             my_next["starts_in_minutes"] = fmt_minutes(minutes_between(now_dt, nxt.start_time))
 
     reminders = build_reminders(user, now_dt)
-    digest = build_digest(user, now_dt, sections)
+    # `mine` (own, non-cancelled lectures) feeds the personal digest — section
+    # data is never mixed into a non-HOD digest.
+    digest = build_digest(user, now_dt, sections, my_lectures=mine if profile else [])
 
     return {
         "generated_at": now_dt.isoformat(),
@@ -442,16 +463,21 @@ def build_reminders(user, now_dt):
 # timetable services
 # ---------------------------------------------------------------------------
 def timetable_for_day(user, day, section=None):
-    """Day schedule from real occurrences + the weekly grid fallback."""
-    ids = visible_class_ids(user)
+    """Day schedule from real occurrences + the weekly grid fallback.
+
+    HOD: the complete schedule of every active class (optionally one section).
+    Anyone else: only their own assigned lectures/slots — the complete
+    Section A or Section B grid is HOD-only and is never assembled here.
+    """
+    if not is_hod(user):
+        return _personal_timetable_for_day(user, day)
+
     weekday = weekday_name_for(day)
     results = []
     classes = scoped_classes(user)
     if section:
         classes = [c for c in classes if c.section == section]
     for cls in classes:
-        if not can_view_class(user, cls):
-            continue
         lectures = [
             l
             for l in day_lectures(user, day)
@@ -487,6 +513,44 @@ def timetable_for_day(user, day, section=None):
         "date": str(day),
         "weekday": weekday,
         "classes": results,
+        "personal": False,
+    }
+
+
+def _personal_timetable_for_day(user, day):
+    """A faculty member's own rows for a day (never a section timetable)."""
+    weekday = weekday_name_for(day)
+    profile = getattr(user, "faculty_profile", None)
+    rows = []
+    if profile:
+        lectures = [
+            l
+            for l in day_lectures(user, day)
+            if l.assigned_faculty_id == profile.id
+        ]
+        rows = [
+            {
+                **lecture_payload(l),
+                "source": "lecture",
+                "cancelled": l.status == Lecture.Status.CANCELLED,
+            }
+            for l in sorted(lectures, key=lambda x: x.start_time)
+        ]
+        if not lectures:
+            grid = [e for e in day_entries(user, day) if e.faculty_id == profile.id]
+            rows = [
+                {**entry_payload(e), "source": "timetable", "cancelled": False}
+                for e in sorted(grid, key=lambda x: x.time_slot.period_number)
+            ]
+    return {
+        "date": str(day),
+        "weekday": weekday,
+        "classes": (
+            [{"class_id": None, "section": None, "display_name": "My lectures", "rows": rows}]
+            if rows
+            else []
+        ),
+        "personal": True,
     }
 
 
@@ -599,43 +663,25 @@ def today_attendance_status(user, day=None):
 
 
 def attendance_summary(user, class_id=None, week_start=None):
-    """Attendance aggregates over the user's authorized records.
+    """Attendance aggregates — HOD only (Module 3 + Module 10).
+
+    Class attendance percentages, per-student detail and low-attendance lists
+    are section-level information. Every other role gets ``not_authorized``
+    from the backend before any row is read; faculty instead receive their
+    own submission status through ``today_attendance_status`` (Module 5).
 
     Percentages use the same convention as the existing attendance reports
     endpoint: present / total marked records. Unmarked lectures are excluded
-    (never counted as absent).
+    (never counted as absent — pending never becomes absent).
     """
-    from faculty.models import FacultyProfile
+    if not is_hod(user):
+        return {"error": "not_authorized"}
 
-    profile = getattr(user, "faculty_profile", None)
     qs = AttendanceRecord.objects.select_related(
         "lecture", "lecture__subject", "lecture__academic_class", "roster"
     )
-    detail_ids = detail_class_ids(user)
-
-    if user.is_hod:
-        if class_id:
-            qs = qs.filter(lecture__academic_class_id=class_id)
-    elif profile:
-        if class_id:
-            own_lecture_ids = list(
-                Lecture.objects.filter(
-                    assigned_faculty=profile, academic_class_id=class_id
-                ).values_list("id", flat=True)
-            )
-            if class_id not in detail_ids and not own_lecture_ids:
-                return {"error": "not_authorized"}
-            qs = qs.filter(
-                Q(lecture__academic_class_id=class_id)
-                & (Q(lecture__academic_class_id__in=detail_ids) | Q(lecture_id__in=own_lecture_ids))
-            )
-        else:
-            qs = qs.filter(
-                Q(lecture__assigned_faculty=profile)
-                | Q(lecture__academic_class_id__in=detail_ids)
-            )
-    else:
-        return {"error": "not_authorized"}
+    if class_id:
+        qs = qs.filter(lecture__academic_class_id=class_id)
 
     if week_start:
         end = week_start + timedelta(days=6)
@@ -649,7 +695,7 @@ def attendance_summary(user, class_id=None, week_start=None):
     )
     total = summary["total"]
     payload = {
-        "scope": "class" if class_id else ("department" if user.is_hod else "authorized_classes"),
+        "scope": "class" if class_id else "department",
         "total_records": total,
         "present": summary["present"],
         "absent": summary["absent"],
@@ -661,42 +707,44 @@ def attendance_summary(user, class_id=None, week_start=None):
     # Today's numbers separately (matches "today's attendance status").
     payload["today"] = today_attendance_status(user)
 
-    # Per-student detail (coordinators/HOD/authorized VIEW holders only).
-    if detail_ids and (user.is_hod or class_id is None or class_id in detail_ids):
+    # Per-student detail (HOD only).
+    detail_ids = detail_class_ids(user)
+    roster_qs = qs
+    if detail_ids:
         roster_qs = qs.filter(lecture__academic_class_id__in=detail_ids)
-        per_student = (
-            roster_qs.values(
-                "roster_id",
-                "roster__roll_number",
-                "roster__full_name",
-                "lecture__academic_class_id",
-            )
-            .annotate(
-                total=Count("id"),
-                present=Count("id", filter=Q(status=AttendanceRecord.Status.PRESENT)),
-                absent=Count("id", filter=Q(status=AttendanceRecord.Status.ABSENT)),
-                on_leave=Count("id", filter=Q(status=AttendanceRecord.Status.ON_LEAVE)),
-            )
-            .order_by("roster__roll_number")
+    per_student = (
+        roster_qs.values(
+            "roster_id",
+            "roster__roll_number",
+            "roster__full_name",
+            "lecture__academic_class_id",
         )
-        students = []
-        for row in per_student:
-            pct = round(row["present"] / row["total"] * 100, 1) if row["total"] else None
-            students.append(
-                {
-                    "roll_number": row["roster__roll_number"],
-                    "name": row["roster__full_name"],
-                    "class_id": row["lecture__academic_class_id"],
-                    "total_marked": row["total"],
-                    "present": row["present"],
-                    "absent": row["absent"],
-                    "on_leave": row["on_leave"],
-                    "percentage": pct,
-                    "low_attendance": pct is not None and pct < settings.ODRMS_MIN_ATTENDANCE_PCT,
-                }
-            )
-        payload["students"] = students
-        payload["low_attendance_students"] = [s for s in students if s["low_attendance"]]
+        .annotate(
+            total=Count("id"),
+            present=Count("id", filter=Q(status=AttendanceRecord.Status.PRESENT)),
+            absent=Count("id", filter=Q(status=AttendanceRecord.Status.ABSENT)),
+            on_leave=Count("id", filter=Q(status=AttendanceRecord.Status.ON_LEAVE)),
+        )
+        .order_by("roster__roll_number")
+    )
+    students = []
+    for row in per_student:
+        pct = round(row["present"] / row["total"] * 100, 1) if row["total"] else None
+        students.append(
+            {
+                "roll_number": row["roster__roll_number"],
+                "name": row["roster__full_name"],
+                "class_id": row["lecture__academic_class_id"],
+                "total_marked": row["total"],
+                "present": row["present"],
+                "absent": row["absent"],
+                "on_leave": row["on_leave"],
+                "percentage": pct,
+                "low_attendance": pct is not None and pct < settings.ODRMS_MIN_ATTENDANCE_PCT,
+            }
+        )
+    payload["students"] = students
+    payload["low_attendance_students"] = [s for s in students if s["low_attendance"]]
     return payload
 
 
@@ -736,33 +784,56 @@ def department_updates(user):
     }
 
 
-def build_digest(user, now_dt, sections):
-    """§5 automatic daily academic update — all values from real records."""
+def build_digest(user, now_dt, sections, my_lectures=None):
+    """§5 automatic daily academic update — all values from real records.
+
+    HOD (and any user with visible sections) receives the department view;
+    every other role receives a personal digest built only from the lectures
+    assigned to them — never from section data.
+    """
     today = now_dt.date()
     weekday = weekday_name_for(today)
     greeting = "Good morning" if now_dt.hour < 12 else ("Good afternoon" if now_dt.hour < 17 else "Good evening")
+    hod = is_hod(user)
 
-    total_lectures = sum(s["today_lecture_count"] for s in sections)
-    cancelled_total = sum(len(s["cancelled_today"]) for s in sections)
-
-    if user.is_hod or not sections:
+    if hod or sections:
+        total_lectures = sum(s["today_lecture_count"] for s in sections)
+        cancelled_total = sum(len(s["cancelled_today"]) for s in sections)
+        current_bits = []
+        for s in sections:
+            if s["current"]:
+                current_bits.append(f"Section {s['section']}: {s['current']['subject_name']}")
+            elif s["next"]:
+                current_bits.append(
+                    f"Section {s['section']}: next at {s['next']['start_time']} ({s['next']['subject_name']})"
+                )
+            else:
+                current_bits.append(f"Section {s['section']}: no scheduled class now")
         marking = None
     else:
-        marking = today_attendance_status(user)
+        rows = list(my_lectures or [])
+        active = [l for l in rows if l.status != Lecture.Status.CANCELLED]
+        total_lectures = len(active)
+        cancelled_total = len(rows) - len(active)
+        running, upcoming, past = _split(active, now_dt.time())
+        current_bits = []
+        if running:
+            current_bits.append(
+                f"You: {running[0].subject.name} is running (until {fmt_time(running[0].end_time)})"
+            )
+        elif upcoming:
+            current_bits.append(
+                f"You: next at {fmt_time(upcoming[0].start_time)} ({upcoming[0].subject.name})"
+            )
+        elif active:
+            current_bits.append("You: all your classes are over for today")
+        else:
+            current_bits.append("You: no scheduled class today")
+        # Faculty keep their own submission status; the HOD has none to report.
+        marking = None if hod else today_attendance_status(user)
 
     changes = timetable_changes_for_day(user, today)
     updates = department_updates(user)
-
-    current_bits = []
-    for s in sections:
-        if s["current"]:
-            current_bits.append(f"Section {s['section']}: {s['current']['subject_name']}")
-        elif s["next"]:
-            current_bits.append(
-                f"Section {s['section']}: next at {s['next']['start_time']} ({s['next']['subject_name']})"
-            )
-        else:
-            current_bits.append(f"Section {s['section']}: no scheduled class now")
 
     return {
         "greeting": greeting,

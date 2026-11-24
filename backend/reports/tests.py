@@ -90,8 +90,17 @@ class AttendanceSummarySectionTests(APITestCase):
             marked_by=self.hod,
         )
 
-    def test_faculty_attendance_summary_scoped_to_assigned_section(self):
+    def test_faculty_attendance_summary_is_hod_only(self):
         self.client.force_authenticate(user=self.faculty_user)
+        response = self.client.get("/api/reports/attendance/", {"section": "A"})
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+        response_b = self.client.get("/api/reports/attendance/", {"section": "B"})
+        self.assertEqual(response_b.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_hod_accesses_any_section_without_grant(self):
+        self.client.force_authenticate(user=self.hod)
+        # No AccessGrant needed — HOD is the only role that reads reports.
         response = self.client.get("/api/reports/attendance/", {"section": "A"})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.json()["summary"]["total"], 1)
@@ -99,22 +108,3 @@ class AttendanceSummarySectionTests(APITestCase):
         response_b = self.client.get("/api/reports/attendance/", {"section": "B"})
         self.assertEqual(response_b.status_code, status.HTTP_200_OK)
         self.assertEqual(response_b.json()["summary"]["total"], 0)
-
-    def test_hod_section_access_requires_approved_grant(self):
-        self.client.force_authenticate(user=self.hod)
-        denied = self.client.get("/api/reports/attendance/", {"section": "A"})
-        self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)
-
-        AccessGrant.objects.create(
-            holder_user=self.hod,
-            holder_faculty=None,
-            department_class=self.class_a,
-            access_type=AccessGrant.AccessType.HOD,
-            record_types=["VIEW_RECORDS"],
-            granted_by=self.hod,
-            is_active=True,
-            expires_at=timezone.now() + timedelta(days=30),
-        )
-        allowed = self.client.get("/api/reports/attendance/", {"section": "A"})
-        self.assertEqual(allowed.status_code, status.HTTP_200_OK)
-        self.assertEqual(allowed.json()["summary"]["total"], 1)

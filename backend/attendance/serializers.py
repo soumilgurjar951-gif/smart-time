@@ -70,6 +70,20 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
                 )
             if not roster.is_active:
                 raise serializers.ValidationError({"roster": "This roster entry is inactive."})
+        # Correction-requested marks move only through the dedicated workflow
+        # (request-correction / resolve-correction), never a plain write.
+        if attrs.get("status") == AttendanceRecord.Status.CORRECTION_REQUESTED:
+            raise serializers.ValidationError(
+                {"status": "Use the request-correction endpoint to flag a mark for review."}
+            )
+        if (
+            self.instance is not None
+            and self.instance.status == AttendanceRecord.Status.CORRECTION_REQUESTED
+            and "status" in attrs
+        ):
+            raise serializers.ValidationError(
+                {"status": "Resolve the pending correction through the HOD workflow."}
+            )
         return attrs
 
     def create(self, validated_data):
@@ -100,6 +114,11 @@ class BulkAttendanceSerializer(serializers.Serializer):
                 )
             if entry["status"] not in AttendanceRecord.Status.values:
                 raise serializers.ValidationError({"entries": "Invalid attendance status."})
+            if entry["status"] == AttendanceRecord.Status.CORRECTION_REQUESTED:
+                # Corrections only open through the dedicated workflow.
+                raise serializers.ValidationError(
+                    {"entries": "Use request-correction to flag a mark for review."}
+                )
             if entry.get("lecture"):
                 try:
                     nested_lecture_id = int(getattr(entry["lecture"], "id", entry["lecture"]))

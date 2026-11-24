@@ -99,13 +99,6 @@ export default function Sidebar({ isOpen, onClose }) {
         <div>
           <div className="flex items-center justify-between px-4 py-4 border-b border-slate-100">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-11 h-11 rounded-xl bg-white border border-slate-200 shadow-xs flex items-center justify-center p-1 shrink-0">
-                <img
-                  src="/cdgi-logo.png"
-                  alt="Chameli Devi Group of Institutions"
-                  className="w-full h-full object-contain"
-                />
-              </div>
               <div className="min-w-0">
                 <h1
                   className="text-[13px] font-bold tracking-tight text-slate-900 leading-tight truncate font-['Plus_Jakarta_Sans',sans-serif]"

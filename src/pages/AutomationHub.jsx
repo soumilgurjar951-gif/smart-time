@@ -23,6 +23,7 @@ import {
   PlusCircle,
   Smartphone,
   Sliders,
+  GraduationCap,
 } from 'lucide-react';
 import { useTimeFlow } from '../context/TimeFlowContext';
 import Modal from '../components/Modal';
@@ -1113,7 +1114,7 @@ export default function AutomationHub() {
             {/* Header */}
             <div className="flex items-center justify-between border-b border-slate-200 pb-4">
               <div className="flex items-center gap-3">
-                <img src="/cdgi-logo.png" alt="CDGI Logo" className="w-12 h-12 object-contain" />
+                <GraduationCap className="w-12 h-12 text-electric-600 shrink-0" />
                 <div>
                   <h3 className="text-base font-extrabold text-slate-900">Chameli Devi Group of Institutions, Indore</h3>
                   <p className="text-xs text-electric-600 font-semibold uppercase">Office of Dean Academics • TimeFlow Autonomous Report</p>

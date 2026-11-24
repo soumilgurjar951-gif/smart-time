@@ -227,6 +227,8 @@ class TimetableEntry(models.Model):
         null=True,
         blank=True,
     )
+    batch = models.CharField(max_length=16, blank=True, default="")
+    block = models.CharField(max_length=32, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -417,6 +419,8 @@ class Lecture(models.Model):
         blank=True,
     )
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.SCHEDULED)
+    batch = models.CharField(max_length=16, blank=True, default="")
+    block = models.CharField(max_length=32, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

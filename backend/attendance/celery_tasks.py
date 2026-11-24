@@ -1,5 +1,5 @@
 """
-Celery task for weekly attendance report.
+Celery tasks for attendance-related automations.
 """
 
 from __future__ import annotations
@@ -26,19 +26,17 @@ def generate_weekly_attendance_report() -> None:
     from attendance.models import AttendanceRecord
     from notifications.helpers import notify
     from notifications.models import Notification
+    from classes.models import AcademicClass
 
     today = timezone.localdate()
     week_start = today - timedelta(days=7)
 
-    # Per-class summary: every notification retains its class ID so records
-    # never mix between classes.
     qs = AttendanceRecord.objects.filter(lecture__date__range=(week_start, today))
     class_ids = list(
         qs.exclude(lecture__academic_class__isnull=True)
         .values_list("lecture__academic_class_id", flat=True)
         .distinct()
     )
-    from classes.models import AcademicClass
 
     hods = User.objects.filter(role=User.Role.HOD, is_active=True)
     for class_id in class_ids:
@@ -77,9 +75,6 @@ def generate_weekly_attendance_report() -> None:
                 department_class=class_id,
             )
 
-    # Records without a resolvable class unit are reported as a fallback
-    # summary (no class is attached, and records never merge into any
-    # class-scoped report above).
     orphans = qs.filter(lecture__academic_class__isnull=True)
     orphan_totals = orphans.aggregate(
         total=Count("id"),
@@ -97,3 +92,54 @@ def generate_weekly_attendance_report() -> None:
             notification_type=Notification.NotificationType.ATTENDANCE,
         )
 
+
+@shared_task(name="attendance.celery_tasks.send_end_of_day_attendance_status")
+def send_end_of_day_attendance_status() -> int:
+    """
+    Automation 12 — Daily at 17:00 IST (end of day).
+    Notifies the HOD of lectures whose attendance is still pending or
+    partially submitted, so nothing silently becomes absent.
+    """
+    from django.utils import timezone
+
+    from accounts.models import User
+    from attendance.models import AttendanceRecord, AttendanceRoster
+    from lectures.models import Lecture
+    from notifications.helpers import notify
+    from notifications.models import Notification
+
+    today = timezone.localdate()
+    lectures_today = Lecture.objects.filter(date=today).exclude(
+        status=Lecture.Status.CANCELLED
+    )
+    hods = list(User.objects.filter(role=User.Role.HOD, is_active=True))
+    if not hods:
+        return 0
+
+    pending_lines = []
+    for lec in lectures_today.select_related("subject", "assigned_faculty"):
+        total_roster = AttendanceRoster.objects.filter(
+            department=lec.department, semester=lec.semester, section=lec.section, is_active=True
+        ).count()
+        marked = AttendanceRecord.objects.filter(lecture=lec).count()
+        correction = AttendanceRecord.objects.filter(
+            lecture=lec, status=AttendanceRecord.Status.CORRECTION_REQUESTED
+        ).count()
+        if marked < total_roster or correction:
+            pending_lines.append(
+                f"• {lec.subject.code} (Sec {lec.section}) — {marked}/{total_roster} marked"
+                + (f", {correction} correction(s) pending" if correction else "")
+            )
+
+    if not pending_lines:
+        return 0
+
+    for hod in hods:
+        notify(
+            recipient=hod,
+            title=f"End-of-day attendance status — {today.strftime('%d %b %Y')}",
+            message="Lectures still needing attention:\n" + "\n".join(pending_lines),
+            notification_type=Notification.NotificationType.ATTENDANCE,
+        )
+    logger.info("End-of-day attendance status sent to %d HOD(s).", len(hods))
+    return len(hods)

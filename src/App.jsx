@@ -36,6 +36,22 @@ function RoleBasedHomeRedirect() {
   );
 }
 
+/**
+ * Route-level HOD gate (Module 3). The backend independently denies every
+ * request these pages make — this only keeps unauthorized roles out of the
+ * UI. Hiding navigation is never the security boundary.
+ */
+function RequireHOD({ children }) {
+  const { user, isHod } = useAuth();
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+  if (!isHod) {
+    return <Navigate to="/faculty/dashboard" replace />;
+  }
+  return children;
+}
+
 export default function App() {
   return (
     <ThemeProvider>
@@ -50,7 +66,10 @@ export default function App() {
               <Route path="/" element={<AppLayout />}>
                 <Route index element={<RoleBasedHomeRedirect />} />
                 <Route path="hod/dashboard" element={<HodDashboard />} />
-                <Route path="classes" element={<ClassWorkspace />} />
+                <Route
+                  path="classes"
+                  element={<RequireHOD><ClassWorkspace /></RequireHOD>}
+                />
                 <Route path="faculty/dashboard" element={<FacultyDashboard />} />
                 <Route path="faculty/onboarding" element={<FacultyOnboarding />} />
                 <Route path="faculty" element={<FacultyManagement />} />
@@ -60,7 +79,10 @@ export default function App() {
                 <Route path="tasks" element={<TaskManagement />} />
                 <Route path="achievements" element={<AchievementManagement />} />
                 <Route path="resources" element={<ResourceManagement />} />
-                <Route path="reports" element={<ReportsAnalytics />} />
+                <Route
+                  path="reports"
+                  element={<RequireHOD><ReportsAnalytics /></RequireHOD>}
+                />
                 <Route path="automation" element={<AutomationHub />} />
               </Route>
 

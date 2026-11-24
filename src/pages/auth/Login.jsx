@@ -64,11 +64,7 @@ export default function Login() {
         {/* Brand Header */}
         <div className="flex flex-col items-center text-center mb-6">
           <div className="w-20 h-20 rounded-2xl bg-white p-2 shadow-lg border border-slate-200 dark:border-midnight-700 mb-3 flex items-center justify-center">
-            <img
-              src="/cdgi-logo.png"
-              alt="Chameli Devi Group of Institutions"
-              className="w-full h-full object-contain"
-            />
+            <GraduationCap className="w-10 h-10 text-electric-600" />
           </div>
 
           <h1 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900 dark:text-white font-['Plus_Jakarta_Sans',sans-serif]">

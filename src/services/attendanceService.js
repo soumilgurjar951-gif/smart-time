@@ -1,8 +1,20 @@
 import apiClient from './api';
 
 const listData = (data) => (Array.isArray(data) ? data : data.results || []);
-const statusToUi = { PRESENT: 'Present', ABSENT: 'Absent', ON_LEAVE: 'On Leave' };
-const statusToApi = { Present: 'PRESENT', Absent: 'ABSENT', 'On Leave': 'ON_LEAVE' };
+const statusToUi = {
+  PRESENT: 'Present',
+  ABSENT: 'Absent',
+  ON_LEAVE: 'On Leave',
+  PENDING: 'Pending',
+  CORRECTION_REQUESTED: 'Correction Requested',
+};
+const statusToApi = {
+  Present: 'PRESENT',
+  Absent: 'ABSENT',
+  'On Leave': 'ON_LEAVE',
+  Pending: 'PENDING',
+  'Correction Requested': 'CORRECTION_REQUESTED',
+};
 
 function mapHistoryRecord(record) {
   return {
@@ -22,29 +34,29 @@ function mapHistoryRecord(record) {
 
 export const attendanceService = {
   async getAttendanceForLecture(lecture) {
-    const sectionCode = lecture.sectionCode || lecture.section.slice(-1);
-    const [attendanceResponse, rosterResponse] = await Promise.all([
-      apiClient.get('/attendance/', { params: { lecture: lecture.id } }),
-      apiClient.get('/attendance/roster/', { params: { section: sectionCode, is_active: true } }),
-    ]);
-    const marked = listData(attendanceResponse.data);
-    const roster = listData(rosterResponse.data);
-    const byRosterId = new Map(marked.map((record) => [record.roster, record]));
-    const records = roster.map((student) => {
-      const attendance = byRosterId.get(student.id);
-      return {
-        id: student.id,
-        roster: student.id,
-        rollNo: student.roll_number,
-        name: student.full_name,
-        section: lecture.section,
-        status: attendance ? statusToUi[attendance.status] : '',
-        remarks: attendance?.remarks || '',
-      };
+    // Narrowly scoped submission payload (Module 5): the backend only returns
+    // this lecture's roster if the caller is the HOD or the faculty member the
+    // lecture is assigned to. No section roster endpoint is used any more.
+    const { data } = await apiClient.get('/attendance/lecture-roster/', {
+      params: { lecture: lecture.id },
     });
+    const records = data.records.map((row) => ({
+      id: row.roster,
+      roster: row.roster,
+      recordId: row.id || null,
+      rollNo: row.roll_number,
+      name: row.full_name,
+      section: lecture.section,
+      status: statusToUi[row.status] || 'Pending',
+      remarks: row.remarks || '',
+      correctionReason: row.correction_reason || '',
+    }));
     const presentCount = records.filter((record) => record.status === 'Present').length;
     const absentCount = records.filter((record) => record.status === 'Absent').length;
     const onLeaveCount = records.filter((record) => record.status === 'On Leave').length;
+    const pendingCount = records.filter(
+      (record) => record.status === 'Pending' || record.status === 'Correction Requested'
+    ).length;
     return {
       lectureId: String(lecture.id),
       subjectCode: lecture.subjectCode,
@@ -53,28 +65,49 @@ export const attendanceService = {
       section: lecture.section,
       date: lecture.date,
       timeSlot: lecture.timeSlot,
+      submissionStatus: data.session?.submission_status || 'NOT_SUBMITTED',
+      correctionRequested: data.session?.correction_requested || 0,
       totalStudents: records.length,
       presentCount,
       absentCount,
       onLeaveCount,
+      pendingCount,
       attendanceRate: records.length ? Number(((presentCount / records.length) * 100).toFixed(1)) : 0,
       records,
     };
   },
 
   async saveLectureAttendance(attendanceData) {
-    const entries = attendanceData.records.map((record) => {
-      const status = statusToApi[record.status];
-      if (!status) throw new Error(`Select an attendance status for ${record.rollNo}.`);
-      return {
-        roster: Number(record.roster ?? record.id),
-        status,
-        remarks: record.remarks || '',
-      };
-    });
+    const entries = attendanceData.records
+      // Rows awaiting a HOD correction decision are locked — not re-submitted.
+      .filter((record) => record.status !== 'Correction Requested')
+      .map((record) => {
+        // Unselected rows are submitted as PENDING — never silently Absent.
+        const status = statusToApi[record.status] || 'PENDING';
+        return {
+          roster: Number(record.roster ?? record.id),
+          status,
+          remarks: record.remarks || '',
+        };
+      });
     const { data } = await apiClient.post('/attendance/bulk/', {
       lecture: Number(attendanceData.lectureId),
       entries,
+    });
+    return data;
+  },
+
+  async requestCorrection(recordId, reason) {
+    const { data } = await apiClient.post(`/attendance/${recordId}/request-correction/`, {
+      reason,
+    });
+    return data;
+  },
+
+  async resolveCorrection(recordId, status, remarks = '') {
+    const { data } = await apiClient.post(`/attendance/${recordId}/resolve-correction/`, {
+      status: statusToApi[status] || status,
+      remarks,
     });
     return data;
   },

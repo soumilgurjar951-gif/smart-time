@@ -18,6 +18,7 @@ from rest_framework.views import APIView
 
 from accounts.permissions import IsProfileApproved
 from .answers import answer_query
+from .models import AIActionLog
 from . import services
 
 
@@ -38,4 +39,20 @@ class AssistantQueryView(APIView):
         if len(message) > 500:
             raise ValidationError({"message": "Message is too long."})
         answer = answer_query(request.user, message)
+        result = AIActionLog.Result.OK
+        summary = (answer.get("text") or "")[:500]
+        denied_markers = (
+            "That information is available to the HOD only",
+            "Ye jankari sirf HOD ke liye hai",
+        )
+        if any(m in summary for m in denied_markers):
+            result = AIActionLog.Result.DENIED
+        AIActionLog.objects.create(
+            user=request.user,
+            message=message[:500],
+            intent=answer.get("intent", ""),
+            tool=answer.get("intent", ""),
+            result=result,
+            result_summary=summary,
+        )
         return Response(answer, status=status.HTTP_200_OK)

@@ -107,12 +107,8 @@ export default function Sidebar({ isOpen, onClose }) {
           badge: null,
         },
         {
-          to: '/classes',
-          label: 'My Classes',
-          icon: GraduationCap,
-          badge: null,
-        },
-        {
+          // Module 3: Section A / Section B class dashboards are HOD-only, so
+          // no "My Classes" entry is offered to faculty any more.
           to: '/timetable',
           label: 'My Lectures & Timetable',
           icon: CalendarDays,
@@ -122,7 +118,7 @@ export default function Sidebar({ isOpen, onClose }) {
           to: '/attendance',
           label: 'Mark Attendance',
           icon: ClipboardCheck,
-          badge: 'Sec A & B',
+          badge: 'Assigned only',
           badgeColor: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300',
         },
         {
@@ -142,12 +138,6 @@ export default function Sidebar({ isOpen, onClose }) {
           to: '/resources',
           label: 'Resource Booking',
           icon: Building2,
-          badge: null,
-        },
-        {
-          to: '/reports',
-          label: 'Department Reports',
-          icon: BarChart3,
           badge: null,
         },
       ];
@@ -173,11 +163,7 @@ export default function Sidebar({ isOpen, onClose }) {
           <div className="flex items-center justify-between px-5 py-4 border-b border-midnight-700/60">
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 rounded-xl bg-white border border-white/20 p-1 flex items-center justify-center shrink-0 shadow-2xs">
-                <img
-                  src="/cdgi-logo.png"
-                  alt="CDGI Logo"
-                  className="w-full h-full object-contain"
-                />
+                <GraduationCap className="w-6 h-6 text-electric-600" />
               </div>
               <div className="min-w-0">
                 <h1 className="text-sm font-black tracking-tight text-white truncate font-['Plus_Jakarta_Sans',sans-serif]">

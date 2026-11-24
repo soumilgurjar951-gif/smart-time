@@ -263,6 +263,8 @@ class LectureSerializer(serializers.ModelSerializer):
             "topic",
             "timetable_entry",
             "status",
+            "batch",
+            "block",
             "created_at",
             "updated_at",
         )

@@ -1,10 +1,20 @@
-"""Access rules for class-scoped data.
+"""Access rules for class-scoped data (Section A and Section B).
 
-- HOD has centralized access to every class in every department.
-- Faculty can only access classes with an ACTIVE ClassFacultyAccess row,
-  granted by the HOD. Revocation is effective immediately because no
-  permission check result is ever cached.
-- All authorization checks happen in the backend on every request.
+HOD-ONLY POLICY (Department Management System, Module 3):
+
+- Only an authenticated, active HOD may read or write Section A / Section B
+  class data: dashboards, student lists, student profiles, attendance,
+  attendance reports, timetables, class analytics and every other
+  section-level record.
+- Faculty, class coordinators and every other designation are DENIED by
+  default. A ``ClassCoordinator`` designation never grants class access, and
+  neither does a ``ClassFacultyAccess`` grant: those rows remain as
+  administrative history but confer no read/write rights on class data.
+- Every check happens in the backend on every request. Nothing is cached and
+  nothing supplied by the frontend (role, class id, permissions) is trusted.
+- Non-class, personal data (a faculty member's own assigned lectures, own
+  tasks, own notifications, own profile) is scoped separately by the owning
+  app and is not governed by this module.
 """
 
 from accounts.permissions import IsHOD as IsHOD  # noqa: F401  (re-exported)
@@ -20,90 +30,34 @@ def holds_all_permissions(holder_permissions, required):
 def accessible_class_ids(user, permissions=None):
     """Return IDs of the classes *user* may access.
 
-    permissions: optional iterable of permissions to require. When provided,
-    the user must hold ALL of them on the class.
+    HOD-only: every active class for a HOD, nothing for anybody else.
+
+    permissions: accepted for backwards compatibility. Because only the HOD
+    can ever reach this list, the requirement is moot.
     """
-    from classes.models import ClassFacultyAccess
-
-    required = set(permissions or [])
-
-    if getattr(user, "is_hod", False):
-        ids = ClassFacultyAccess.objects.filter(
-            department_class__is_active=True,
-        ).values_list("department_class_id", flat=True)
-        # HOD implicitly holds every permission, so the requirement is moot.
-        return list(ids)
-
-    profile = getattr(user, "faculty_profile", None)
-    if not profile:
+    if user is None or not getattr(user, "is_authenticated", False):
         return []
+    if not getattr(user, "is_hod", False):
+        return []
+    from classes.models import AcademicClass
 
-    from classes.models import ClassCoordinator
-
-    coordinator_class_ids = list(
-        ClassCoordinator.objects.filter(faculty=profile, is_active=True).values_list("department_class_id", flat=True)
-    )
-    if coordinator_class_ids:
-        # Class coordinators manage their assigned classes/sections.
-        return coordinator_class_ids
-
-    accesses = ClassFacultyAccess.objects.filter(
-        faculty=profile,
-        is_active=True,
-        department_class__is_active=True,
-    )
-    return [
-        access.department_class_id
-        for access in accesses
-        if holds_all_permissions(access.permissions, required)
-    ]
+    return list(AcademicClass.objects.filter(is_active=True).values_list("id", flat=True))
 
 
 def user_can_access_class(user, department_class, permissions=None):
-    """Boolean check: may *user* touch *department_class*?"""
-    from classes.models import ClassCoordinator, ClassFacultyAccess
-
+    """Boolean check: may *user* touch *department_class*? (HOD only.)"""
     if user is None or not getattr(user, "is_authenticated", False):
         return False
-    required = set(permissions or [])
-    if user.is_hod:
-        return True
-    profile = getattr(user, "faculty_profile", None)
-    if not profile:
-        return False
-    if ClassCoordinator.objects.filter(
-        faculty=profile, department_class=department_class, is_active=True
-    ).exists():
-        # Class coordinators manage their assigned class/section.
-        return True
-    access = ClassFacultyAccess.objects.filter(
-        faculty=profile,
-        department_class=department_class,
-        is_active=True,
-    ).first()
-    return bool(access and holds_all_permissions(access.permissions, required))
+    return bool(getattr(user, "is_hod", False))
 
 
 def class_permissions_for(user, department_class):
     """Return the permission list *user* holds on *department_class*."""
-    from classes.models import ClassCoordinator, ClassFacultyAccess
+    from classes.models import ClassFacultyAccess
 
-    if user.is_hod:
+    if user is not None and getattr(user, "is_hod", False):
         return list(ClassFacultyAccess.Permission.values)
-    profile = getattr(user, "faculty_profile", None)
-    if not profile:
-        return []
-    if ClassCoordinator.objects.filter(
-        faculty=profile, department_class=department_class, is_active=True
-    ).exists():
-        # Class coordinators hold full access to their assigned class/section.
-        return list(ClassFacultyAccess.Permission.values)
-    access = ClassFacultyAccess.objects.filter(
-        faculty=profile,
-        department_class=department_class,
-        is_active=True,
-    ).first()
-    return list(access.permissions) if access else []
+    return []
 
 
 def assert_class_access(user, department_class, permissions=None):
@@ -116,5 +70,5 @@ def assert_class_access(user, department_class, permissions=None):
         from rest_framework.exceptions import PermissionDenied
 
         raise PermissionDenied(
-            "You do not have access to this class."
+            "Only the HOD can access Section A and Section B class data."
         )

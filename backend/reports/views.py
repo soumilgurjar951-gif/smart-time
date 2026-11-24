@@ -1,7 +1,7 @@
 from django.db.models import Count, Q
 from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
-from accounts.permissions import IsProfileApproved
+from accounts.permissions import IsHOD, IsProfileApproved
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -15,7 +15,7 @@ from tasks.models import DepartmentTask
 
 
 class ReportBaseView(APIView):
-    permission_classes = [IsAuthenticated, IsProfileApproved]
+    permission_classes = [IsAuthenticated, IsProfileApproved, IsHOD]
 
     def scoped_faculty_id(self, request):
         param = request.query_params.get("faculty")
@@ -221,10 +221,6 @@ class AttendanceSummaryReportView(ReportBaseView):
         if subject:
             qs = qs.filter(lecture__subject_id=subject)
         if section:
-            if user.is_hod and not self.hod_may_access_section(user, section):
-                from rest_framework.exceptions import PermissionDenied
-
-                raise PermissionDenied("You do not have approved access to this section.")
             qs = qs.filter(lecture__section=section)
         if date_from:
             qs = qs.filter(lecture__date__gte=date_from)

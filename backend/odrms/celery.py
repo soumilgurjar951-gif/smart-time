@@ -32,6 +32,11 @@ app.conf.beat_schedule = {
         "task": "lectures.celery_tasks.send_daily_lecture_schedule",
         "schedule": crontab(hour=7, minute=0),
     },
+    # Daily at 12:00 IST — during-the-day reminder of remaining lectures
+    "midday-lecture-reminder": {
+        "task": "lectures.celery_tasks.send_midday_lecture_reminder",
+        "schedule": crontab(hour=12, minute=0),
+    },
     # Daily at 08:00 IST — task deadline reminders (≤24 h remaining)
     "deadline-reminders": {
         "task": "tasks.celery_tasks.send_deadline_reminders",
@@ -46,6 +51,11 @@ app.conf.beat_schedule = {
     "flag-overdue-tasks": {
         "task": "tasks.celery_tasks.flag_overdue_tasks",
         "schedule": crontab(hour=9, minute=0),
+    },
+    # Daily at 17:00 IST — end-of-day attendance submission status for HOD
+    "end-of-day-attendance-status": {
+        "task": "attendance.celery_tasks.send_end_of_day_attendance_status",
+        "schedule": crontab(hour=17, minute=0),
     },
     # Weekly Monday at 06:00 IST — attendance summary report
     "weekly-attendance-report": {

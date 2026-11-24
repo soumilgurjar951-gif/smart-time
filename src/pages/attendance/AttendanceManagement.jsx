@@ -11,11 +11,22 @@ import LoadingSpinner from '../../components/common/LoadingSpinner';
 import { lectureService } from '../../services/lectureService';
 import { attendanceService } from '../../services/attendanceService';
 import { useOdrms } from '../../context/OdrmsContext';
+import { useAuth } from '../../context/AuthContext';
 import { CSIT_5TH_SEM_SUBJECTS } from '../../utils/constants';
+
+const SESSION_STATUS_LABEL = {
+  NOT_SUBMITTED: 'Not submitted',
+  PARTIALLY_SUBMITTED: 'Partially submitted',
+  SUBMITTED: 'Submitted',
+  CORRECTION_PENDING: 'Correction pending',
+};
 
 export default function AttendanceManagement() {
   const [searchParams] = useSearchParams();
   const { showToast, refreshCounts, addActivity } = useOdrms();
+  // Module 3/5: faculty only submit for their own assigned lectures and never
+  // see the class-wide history log; the HOD keeps both.
+  const { isHod } = useAuth();
 
   const [activeTab, setActiveTab] = useState('mark'); // 'mark' | 'history'
   const [lectures, setLectures] = useState([]);
@@ -69,14 +80,16 @@ export default function AttendanceManagement() {
     loadSession();
   }, [selectedLectureId, lectures, showToast]);
 
-  // Load history when tab is clicked
+  // Load history when tab is clicked (HOD only — class-wide history is
+  // section-level data, Module 3; non-HOD never reaches this tab because the
+  // button is not rendered and the render condition below also guards it).
   useEffect(() => {
-    if (activeTab === 'history') {
+    if (activeTab === 'history' && isHod) {
       attendanceService.getAttendanceHistory().then((data) => {
         setHistoryRecords(data);
       });
     }
-  }, [activeTab]);
+  }, [activeTab, isHod]);
 
   const selectedLecture = useMemo(() => {
     return lectures.find((l) => l.id === selectedLectureId) || null;
@@ -93,6 +106,27 @@ export default function AttendanceManagement() {
   const handleMarkAll = (status) => {
     setRecords((prev) => prev.map((r) => ({ ...r, status })));
     showToast(`Marked all ${records.length} students as ${status}.`);
+  };
+
+  // Request a correction on one submitted mark (faculty of the lecture or HOD).
+  const handleRequestCorrection = async (student) => {
+    if (!student.recordId) {
+      showToast('Nothing to correct — this mark has not been submitted yet.', 'info');
+      return;
+    }
+    const reason = window.prompt(
+      `Correction reason for ${student.rollNo} (${student.name}):`
+    );
+    if (!reason || !reason.trim()) return;
+    try {
+      await attendanceService.requestCorrection(student.recordId, reason.trim());
+      showToast(`Correction requested for ${student.rollNo}.`);
+      const session = await attendanceService.getAttendanceForLecture(selectedLecture);
+      setActiveSession(session);
+      setRecords(session.records || []);
+    } catch {
+      showToast('Could not request correction.', 'error');
+    }
   };
 
   // Submit attendance
@@ -116,6 +150,32 @@ export default function AttendanceManagement() {
       showToast('Error saving attendance.', 'error');
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  // HOD resolves a pending correction with the final status.
+  const handleResolveCorrection = async (student) => {
+    if (!student.recordId) return;
+    const answer = window.prompt(
+      `Resolve correction for ${student.rollNo}.\nEnter final status (Present / Absent / On Leave / Pending):`,
+      'Present'
+    );
+    if (!answer || !answer.trim()) return;
+    const normalized = answer.trim();
+    const allowed = ['Present', 'Absent', 'On Leave', 'Pending'];
+    const match = allowed.find((a) => a.toLowerCase() === normalized.toLowerCase());
+    if (!match) {
+      showToast('Invalid status. Use Present, Absent, On Leave or Pending.', 'error');
+      return;
+    }
+    try {
+      await attendanceService.resolveCorrection(student.recordId, match);
+      showToast(`Correction for ${student.rollNo} resolved as ${match}.`);
+      const session = await attendanceService.getAttendanceForLecture(selectedLecture);
+      setActiveSession(session);
+      setRecords(session.records || []);
+    } catch {
+      showToast('Could not resolve correction.', 'error');
     }
   };
 
@@ -154,13 +214,15 @@ export default function AttendanceManagement() {
         <div>
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-400 text-xs font-bold border border-emerald-200 dark:border-emerald-900 mb-2">
             <ClipboardCheck className="w-3.5 h-3.5" />
-            <span>Per-Lecture Student Register (Sec A & B)</span>
+            <span>{isHod ? 'Per-Lecture Student Register (Sec A & B)' : 'My Assigned Lectures'}</span>
           </div>
           <h1 className="text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white font-['Plus_Jakarta_Sans',sans-serif]">
             Per-Lecture Attendance Management
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-            Mark Present, Absent, or On Leave for CSIT 3rd Year / 5th Sem lectures with instant rate calculations.
+            {isHod
+              ? 'Mark Present, Absent, or On Leave for CSIT 3rd Year / 5th Sem lectures with instant rate calculations.'
+              : 'Mark Present, Absent, or On Leave for the lectures assigned to you, with instant rate calculations.'}
           </p>
         </div>
 
@@ -176,20 +238,22 @@ export default function AttendanceManagement() {
           >
             Mark Attendance
           </button>
-          <button
-            onClick={() => setActiveTab('history')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
-              activeTab === 'history'
-                ? 'bg-white dark:bg-midnight-900 text-emerald-600 dark:text-emerald-400 shadow-2xs'
-                : 'text-slate-600 dark:text-slate-400'
-            }`}
-          >
-            Attendance History Log
-          </button>
+          {isHod && (
+            <button
+              onClick={() => setActiveTab('history')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                activeTab === 'history'
+                  ? 'bg-white dark:bg-midnight-900 text-emerald-600 dark:text-emerald-400 shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              Attendance History Log
+            </button>
+          )}
         </div>
       </div>
 
-      {activeTab === 'mark' ? (
+      {activeTab === 'mark' || !isHod ? (
         <>
           {/* Lecture Selection Bar & Meta Info */}
           <div className="bg-white dark:bg-midnight-900 rounded-3xl border border-slate-200/90 dark:border-midnight-800 p-5 shadow-xs space-y-4">
@@ -213,6 +277,18 @@ export default function AttendanceManagement() {
 
               {selectedLecture && (
                 <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`px-3 py-2 rounded-xl text-xs font-bold border ${
+                      activeSession.submissionStatus === 'SUBMITTED'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800'
+                        : activeSession.submissionStatus === 'CORRECTION_PENDING'
+                          ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950 dark:text-rose-300 dark:border-rose-800'
+                          : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950 dark:text-amber-300 dark:border-amber-800'
+                    }`}
+                    title={`${activeSession.pending || 0} pending · ${activeSession.correctionRequested || 0} correction(s) requested`}
+                  >
+                    {SESSION_STATUS_LABEL[activeSession.submissionStatus] || 'Not submitted'}
+                  </span>
                   <button
                     onClick={() => handleMarkAll('Present')}
                     className="px-3 py-2 rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-bold hover:bg-emerald-100 transition-colors"
@@ -305,6 +381,8 @@ export default function AttendanceManagement() {
                     const isPresent = student.status === 'Present';
                     const isAbsent = student.status === 'Absent';
                     const isOnLeave = student.status === 'On Leave';
+                    const isCorrection = student.status === 'Correction Requested';
+                    const isPending = student.status === 'Pending';
 
                     return (
                       <tr key={student.rollNo} className="hover:bg-offwhite/60 dark:hover:bg-midnight-800/40">
@@ -324,47 +402,84 @@ export default function AttendanceManagement() {
                                 ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
                                 : isAbsent
                                 ? 'bg-rose-50 text-rose-700 dark:bg-rose-950 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
+                                : isCorrection
+                                ? 'bg-fuchsia-50 text-fuchsia-700 dark:bg-fuchsia-950 dark:text-fuchsia-300 border border-fuchsia-200 dark:border-fuchsia-800'
                                 : 'bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
                             }`}
+                            title={isCorrection ? student.correctionReason : undefined}
                           >
                             {student.status}
                           </span>
+                          {isCorrection && (
+                            <div className="text-[10px] text-fuchsia-600 dark:text-fuchsia-400 mt-0.5 max-w-[180px] truncate mx-auto" title={student.correctionReason}>
+                              {student.correctionReason || 'Awaiting HOD review'}
+                            </div>
+                          )}
+                          {isPending && (
+                            <div className="text-[10px] text-slate-400 mt-0.5">Not marked yet</div>
+                          )}
                         </td>
                         <td className="py-2.5 px-5 text-right">
                           <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => handleStatusChange(student.rollNo, 'Present')}
-                              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
-                                isPresent
-                                  ? 'bg-emerald-600 text-white shadow-2xs'
-                                  : 'bg-slate-100 dark:bg-midnight-800 text-slate-600 hover:bg-slate-200'
-                              }`}
-                            >
-                              Present
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleStatusChange(student.rollNo, 'Absent')}
-                              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
-                                isAbsent
-                                  ? 'bg-rose-600 text-white shadow-2xs'
-                                  : 'bg-slate-100 dark:bg-midnight-800 text-slate-600 hover:bg-slate-200'
-                              }`}
-                            >
-                              Absent
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleStatusChange(student.rollNo, 'On Leave')}
-                              className={`px-2 py-1 rounded-lg text-xs font-bold transition-all ${
-                                isOnLeave
-                                  ? 'bg-amber-600 text-white shadow-2xs'
-                                  : 'bg-slate-100 dark:bg-midnight-800 text-slate-600 hover:bg-slate-200'
-                              }`}
-                            >
-                              Leave
-                            </button>
+                            {!isCorrection && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleStatusChange(student.rollNo, 'Present')}
+                                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+                                    isPresent
+                                      ? 'bg-emerald-600 text-white shadow-2xs'
+                                      : 'bg-slate-100 dark:bg-midnight-800 text-slate-600 hover:bg-slate-200'
+                                  }`}
+                                >
+                                  Present
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleStatusChange(student.rollNo, 'Absent')}
+                                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+                                    isAbsent
+                                      ? 'bg-rose-600 text-white shadow-2xs'
+                                      : 'bg-slate-100 dark:bg-midnight-800 text-slate-600 hover:bg-slate-200'
+                                  }`}
+                                >
+                                  Absent
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleStatusChange(student.rollNo, 'On Leave')}
+                                  className={`px-2 py-1 rounded-lg text-xs font-bold transition-all ${
+                                    isOnLeave
+                                      ? 'bg-amber-600 text-white shadow-2xs'
+                                      : 'bg-slate-100 dark:bg-midnight-800 text-slate-600 hover:bg-slate-200'
+                                  }`}
+                                >
+                                  Leave
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRequestCorrection(student)}
+                                  disabled={!student.recordId}
+                                  title={
+                                    student.recordId
+                                      ? 'Request a correction on this mark (HOD will resolve)'
+                                      : 'Submit the register first — nothing to correct yet'
+                                  }
+                                  className="px-2 py-1 rounded-lg text-xs font-bold bg-slate-100 dark:bg-midnight-800 text-slate-600 hover:bg-fuchsia-100 hover:text-fuchsia-700 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+                                >
+                                  Flag
+                                </button>
+                              </>
+                            )}
+                            {isCorrection && isHod && (
+                              <button
+                                type="button"
+                                onClick={() => handleResolveCorrection(student)}
+                                className="px-2.5 py-1 rounded-lg text-xs font-bold bg-fuchsia-600 text-white hover:bg-fuchsia-700 transition-all"
+                              >
+                                Resolve
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>

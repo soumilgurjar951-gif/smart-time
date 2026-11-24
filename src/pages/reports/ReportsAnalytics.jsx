@@ -13,6 +13,7 @@ import {
   Calendar,
   Layers,
   FileSpreadsheet,
+  GraduationCap,
 } from 'lucide-react';
 import Button from '../../components/common/Button';
 import Badge from '../../components/common/Badge';
@@ -181,7 +182,7 @@ export default function ReportsAnalytics() {
         {/* Official Header for Print & Audit */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-6 border-b border-slate-200 dark:border-midnight-800 gap-4">
           <div className="flex items-center gap-4">
-            <img src="/cdgi-logo.png" alt="CDGI Logo" className="w-14 h-14 object-contain shrink-0" />
+            <GraduationCap className="w-12 h-12 text-electric-600 shrink-0" />
             <div>
               <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white uppercase font-['Plus_Jakarta_Sans',sans-serif]">
                 Chameli Devi Group of Institutions, Indore

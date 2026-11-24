@@ -22,7 +22,14 @@ HINGLISH_REPLY = {
     "break": "Abhi break chal raha hai. Next class {start} pe hai.",
     "day_over": "Aaj ki classes khatam ho gayi hain.",
     "weekend": "Aaj college band hai (weekend).",
-    "not_authorized": "Is class ka record dekhne ki permission nahi hai. HOD ya coordinator se access request karein.",
+    "not_authorized": "Is class ka record dekhne ki permission nahi hai. Ye jankari sirf HOD ke liye hai.",
+    "personal_none": "Aaj aapki koi scheduled class nahi hai.",
+    "personal_day_over": "Aaj ki aapki saari classes khatam ho gayi hain.",
+    "faculty_scope": (
+        "Ye jankari sirf HOD ke liye hai. Aap apni assigned lectures, "
+        "apne tasks, notifications aur attendance submission status dekh sakte hain."
+    ),
+    "my_lectures": "Meri lectures",
 }
 
 ENGLISH_REPLY = {
@@ -33,7 +40,14 @@ ENGLISH_REPLY = {
     "break": "It is break time right now. Your next class starts at {start}.",
     "day_over": "All scheduled classes are over for today.",
     "weekend": "The college is closed today (weekend).",
-    "not_authorized": "You are not authorized to view this class's records. Request access from the HOD or the class coordinator.",
+    "not_authorized": "You are not authorized to view this class's records. That information is available to the HOD only.",
+    "personal_none": "You have no scheduled class today.",
+    "personal_day_over": "All of your classes are over for today.",
+    "faculty_scope": (
+        "That information is available to the HOD only. You can see your own "
+        "assigned lectures, tasks, notifications and attendance submission status."
+    ),
+    "my_lectures": "My lectures",
 }
 
 
@@ -66,13 +80,153 @@ def _lecture_line(payload, hinglish):
         extras.append(f"substituting {payload['substituted_for']}")
     if payload.get("source") == "timetable":
         extras.append("as per weekly timetable")
+    if payload.get("batch"):
+        extras.append(f"Batch {payload['batch']}")
     return base + (" — " + ", ".join(extras) if extras else "")
 
 
-def _current_class_answer(user, parsed):
+# ---------------------------------------------------------------------------
+# personal (non-HOD) helpers — only the caller's own assigned lectures
+# ---------------------------------------------------------------------------
+def _personal_lectures(user, day):
+    """The caller's own Lecture rows for a date (never a section's list)."""
+    profile = getattr(user, "faculty_profile", None)
+    if not profile or services.is_hod(user):
+        return []
+    return [
+        l
+        for l in services.day_lectures(user, day)
+        if l.assigned_faculty_id == profile.id
+    ]
+
+
+def _personal_rows(user, day):
+    """Rendered own rows for a date: lectures first, own weekly slots as fallback."""
+    timetable = services.timetable_for_day(user, day)
+    if not timetable["classes"]:
+        return []
+    return timetable["classes"][0]["rows"]
+
+
+def _deny_section(parsed):
+    """Section A / Section B class data is HOD-only (Module 3 + Module 6)."""
+    lang = HINGLISH_REPLY if parsed["hinglish"] else ENGLISH_REPLY
+    return {"text": lang["faculty_scope"], "data": None}
+
+
+def _personal_current_answer(user, parsed):
     now_dt = services.local_now()
     today = now_dt.date()
     lang = HINGLISH_REPLY if parsed["hinglish"] else ENGLISH_REPLY
+
+    if services.weekday_name_for(today) is None:
+        day, weekday = services.next_day_with_schedule(user, today)
+        if day:
+            rows = _personal_rows(user, day)
+            if rows:
+                first = rows[0]
+                return {
+                    "text": _pack(
+                        lang["weekend"] + " " + lang["next_line"],
+                        subject=first["subject_name"],
+                        section=first["section"],
+                        start=first["start_time"],
+                        end=first["end_time"],
+                        in_min=weekday.title() + " " + str(day.strftime("%d %b")),
+                    ),
+                    "data": rows,
+                }
+        return lang["weekend"]
+
+    active = [l for l in _personal_lectures(user, today) if l.status != Lecture.Status.CANCELLED]
+    running, upcoming, past = services._split(active, now_dt.time())
+
+    if running:
+        lecture = running[0]
+        line = _pack(
+            lang["running"],
+            subject=lecture.subject.name,
+            section=lecture.section,
+            start=services.fmt_time(lecture.start_time),
+            end=services.fmt_time(lecture.end_time),
+            remaining=services.fmt_minutes(services.minutes_between(now_dt, lecture.end_time)),
+        )
+        if lecture.classroom:
+            line += _pack(lang["running_room"], room=lecture.classroom)
+        return {"text": line, "data": [services.lecture_payload(lecture)]}
+    if upcoming:
+        lecture = upcoming[0]
+        return {
+            "text": _pack(
+                lang["no_class_today"],
+                next_line=_pack(
+                    lang["next_line"],
+                    subject=lecture.subject.name,
+                    section=lecture.section,
+                    start=services.fmt_time(lecture.start_time),
+                    end=services.fmt_time(lecture.end_time),
+                    in_min=services.fmt_minutes(services.minutes_between(now_dt, lecture.start_time)),
+                ),
+            ),
+            "data": [services.lecture_payload(lecture)],
+        }
+    if past:
+        return {"text": lang["personal_day_over"], "data": []}
+    return {"text": lang["personal_none"], "data": []}
+
+
+def _personal_next_answer(user, parsed):
+    now_dt = services.local_now()
+    today = now_dt.date()
+    lang = HINGLISH_REPLY if parsed["hinglish"] else ENGLISH_REPLY
+
+    active = [l for l in _personal_lectures(user, today) if l.status != Lecture.Status.CANCELLED]
+    _, upcoming, _ = services._split(active, now_dt.time())
+    if upcoming:
+        lecture = upcoming[0]
+        return {
+            "text": _pack(
+                lang["next_line"],
+                subject=lecture.subject.name,
+                section=lecture.section,
+                start=services.fmt_time(lecture.start_time),
+                end=services.fmt_time(lecture.end_time),
+                in_min=services.fmt_minutes(services.minutes_between(now_dt, lecture.start_time)),
+            ),
+            "data": services.lecture_payload(lecture),
+        }
+
+    day, weekday = services.next_day_with_schedule(user, today)
+    if day:
+        rows = _personal_rows(user, day)
+        if rows:
+            first = rows[0]
+            return {
+                "text": _pack(
+                    lang["next_line"],
+                    subject=first["subject_name"],
+                    section=first["section"],
+                    start=first["start_time"],
+                    end=first["end_time"],
+                    in_min=weekday.title() + " " + str(day.strftime("%d %b")),
+                ),
+                "data": first,
+            }
+    if services.weekday_name_for(today) is None:
+        return {"text": lang["weekend"], "data": None}
+    return {"text": lang["personal_day_over"], "data": None}
+
+
+def _current_class_answer(user, parsed):
+    lang = HINGLISH_REPLY if parsed["hinglish"] else ENGLISH_REPLY
+    if not services.is_hod(user):
+        # A section-wide answer is HOD-only; otherwise answer personally.
+        if parsed.get("section"):
+            return _deny_section(parsed)
+        return _personal_current_answer(user, parsed)
+
+    now_dt = services.local_now()
+    today = now_dt.date()
 
     if services.weekday_name_for(today) is None:
         day, weekday = services.next_day_with_schedule(user, today)
@@ -143,14 +297,19 @@ def _current_class_answer(user, parsed):
 
 
 def _next_class_answer(user, parsed):
+    lang = HINGLISH_REPLY if parsed["hinglish"] else ENGLISH_REPLY
+    if not services.is_hod(user):
+        if parsed.get("section"):
+            return _deny_section(parsed)
+        return _personal_next_answer(user, parsed)
+
     now_dt = services.local_now()
     sections = services.scoped_classes(user)
     wanted = parsed["section"]
     if wanted:
         sections = [c for c in sections if c.section == wanted]
         if not sections:
-            return ENGLISH_REPLY["not_authorized"] if not parsed["hinglish"] else HINGLISH_REPLY["not_authorized"]
-    lang = HINGLISH_REPLY if parsed["hinglish"] else ENGLISH_REPLY
+            return _pack(lang["not_authorized"], section=wanted)
 
     best = None
     for cls in sections:
@@ -181,6 +340,12 @@ def _next_class_answer(user, parsed):
 def _timetable_answer(user, parsed):
     from datetime import date
 
+    hod = services.is_hod(user)
+    # The complete Section A / Section B grid is HOD-only (Module 3 + 6);
+    # everybody else only ever receives their own assigned rows.
+    if not hod and parsed.get("section"):
+        return _deny_section(parsed)
+
     now = services.local_now()
     day = now.date()
     if parsed["intent"] == "timetable_tomorrow":
@@ -192,29 +357,49 @@ def _timetable_answer(user, parsed):
             if services.weekday_name_for(candidate) == parsed["weekday"]:
                 day = candidate
                 break
-    timetable = services.timetable_for_day(user, day, section=parsed["section"])
+
+    def _label(timetable, block):
+        if timetable.get("personal"):
+            return block["display_name"]
+        return f"Section {block['section']}"
+
     if parsed["intent"] == "timetable_full":
-        # Whole week, per visible class.
+        # Whole week, per visible class (personal rows for non-HOD).
         blocks = []
         for offset in range(0, 5):
             day_i = now.date() + timedelta(days=offset)
-            timetable = services.timetable_for_day(user, day_i, section=parsed["section"])
+            timetable = services.timetable_for_day(
+                user, day_i, section=parsed["section"] if hod else None
+            )
             for block in timetable["classes"]:
                 rows = [r for r in block["rows"] if not r.get("cancelled")]
                 if rows:
                     lines = [_lecture_line(r, parsed["hinglish"]) for r in rows]
-                    blocks.append(f"{timetable['weekday'].title()} ({timetable['date']}): " + "; ".join(lines))
+                    blocks.append(
+                        f"{_label(timetable, block)} — {timetable['weekday'].title()} ({timetable['date']}): "
+                        + "; ".join(lines)
+                    )
         if not blocks:
-            return "No lectures are scheduled in the timetable for your authorized classes this week."
+            return (
+                "Is week ke liye aapki assigned lectures schedule nahi hain."
+                if parsed["hinglish"]
+                else "No lectures are scheduled for your assigned classes this week."
+            )
         return {"text": "\n".join(blocks[:40]), "data": blocks}
 
+    timetable = services.timetable_for_day(
+        user, day, section=parsed["section"] if hod else None
+    )
     if not timetable["classes"] or all(not c["rows"] for c in timetable["classes"]):
         if parsed["hinglish"]:
             return f"{timetable['date']} ({timetable['weekday'] or 'weekend'}) ke liye koi scheduled class nahi hai."
         return f"No lectures are scheduled for {timetable['date']} ({timetable['weekday'] or 'weekend'})."
     lines = []
     for block in timetable["classes"]:
-        lines.append(f"Section {block['section']} — {timetable['date']} ({timetable['weekday'].title() if timetable['weekday'] else 'Weekend'})")
+        lines.append(
+            f"{_label(timetable, block)} — {timetable['date']} "
+            f"({timetable['weekday'].title() if timetable['weekday'] else 'Weekend'})"
+        )
         for row in block["rows"]:
             lines.append(" • " + _lecture_line(row, parsed["hinglish"]))
     return {"text": "\n".join(lines), "data": timetable}
@@ -223,6 +408,13 @@ def _timetable_answer(user, parsed):
 def _attendance_answer(user, parsed):
     intent = parsed["intent"]
     lang_hi = parsed["hinglish"]
+    lang = HINGLISH_REPLY if lang_hi else ENGLISH_REPLY
+
+    # Class attendance aggregates, percentages, low-attendance lists and weekly
+    # reports are section-level information → HOD only (Module 3 + Module 10).
+    # Every other role keeps their own submission status (attendance_status).
+    if intent in {"attendance_percentage", "low_attendance", "attendance_week"} and not services.is_hod(user):
+        return {"text": lang["faculty_scope"], "data": None}
 
     if intent == "attendance_week":
         today = services.local_now().date()
@@ -232,7 +424,7 @@ def _attendance_answer(user, parsed):
         summary = services.attendance_summary(user, class_id=None)
 
     if summary.get("error") == "not_authorized":
-        return HINGLISH_REPLY["not_authorized"] if lang_hi else ENGLISH_REPLY["not_authorized"]
+        return {"text": lang["faculty_scope"], "data": None}
 
     total = summary.get("total_records") or 0
     pct = summary.get("present_percentage")
@@ -245,9 +437,9 @@ def _attendance_answer(user, parsed):
                 else "No attendance records are available yet, so a percentage cannot be calculated."
             )
         base = (
-            f"Aapki authorized classes ki attendance {pct}% hai ({summary['present']} present, {summary['absent']} absent, {summary['on_leave']} on-leave, total {total} records)."
+            f"Department ki attendance {pct}% hai ({summary['present']} present, {summary['absent']} absent, {summary['on_leave']} on-leave, total {total} records)."
             if lang_hi
-            else f"Attendance across your authorized classes is {pct}% ({summary['present']} present, {summary['absent']} absent, {summary['on_leave']} on leave, {total} marked records)."
+            else f"Department attendance is {pct}% ({summary['present']} present, {summary['absent']} absent, {summary['on_leave']} on leave, {total} marked records)."
         )
         low = summary.get("low_attendance_students") or []
         if low:
@@ -328,10 +520,16 @@ def _cancelled_answer(user, parsed):
                 else f"{row['subject_name']} (Section {row['section']}, {row['start_time']}) — CANCEL ho gayi"
             )
     else:
-        lines.append(
-            "Aaj aapki authorized classes mein koi class cancel nahi hui." if lang_hi
-            else "No classes are cancelled today in your authorized classes."
-        )
+        if services.is_hod(user):
+            lines.append(
+                "Aaj department ki koi class cancel nahi hui." if lang_hi
+                else "No classes are cancelled today in the department."
+            )
+        else:
+            lines.append(
+                "Aaj aapki koi assigned class cancel nahi hui." if lang_hi
+                else "None of your assigned classes are cancelled today."
+            )
     if substituted:
         for row in substituted:
             lines.append(
@@ -343,25 +541,32 @@ def _cancelled_answer(user, parsed):
 
 
 def _free_rooms_answer(user, parsed):
+    # Room occupancy across the department derives from the complete section
+    # timetables → HOD only (Module 3).
+    if not services.is_hod(user):
+        return _deny_section(parsed)
     free = services.free_rooms_now(user)
     lang_hi = parsed["hinglish"]
     if free["free"]:
         rooms = ", ".join(free["free"])
         text = (
-            f"Abhi ({free['at']}) ye rooms free hain (aapki authorized classes ke hisaab se): {rooms}."
+            f"Abhi ({free['at']}) ye rooms free hain (department ke hisaab se): {rooms}."
             if lang_hi
-            else f"Right now ({free['at']}) these rooms are free within your authorized classes: {rooms}."
+            else f"Right now ({free['at']}) these rooms are free across the department: {rooms}."
         )
     else:
         text = (
-            f"Abhi ({free['at']}) aapki authorized classes ke saare rooms occupied hain."
+            f"Abhi ({free['at']}) department ke saare rooms occupied hain."
             if lang_hi
-            else f"All rooms within your authorized classes are occupied right now ({free['at']})."
+            else f"All department rooms are occupied right now ({free['at']})."
         )
     return {"text": text, "data": free}
 
 
 def _faculty_subject_answer(user, parsed):
+    # "Who teaches X" is a section-timetable question → HOD only (Module 3).
+    if not services.is_hod(user):
+        return _deny_section(parsed)
     subject = parsed.get("subject")
     lang_hi = parsed["hinglish"]
     if not subject:
@@ -387,6 +592,9 @@ def _faculty_subject_answer(user, parsed):
 
 
 def _compare_answer(user, parsed):
+    # Comparing Section A with Section B is department-level data → HOD only.
+    if not services.is_hod(user):
+        return _deny_section(parsed)
     a = services.timetable_for_day(user, services.local_now().date(), section="A")
     b = services.timetable_for_day(user, services.local_now().date(), section="B")
     lang_hi = parsed["hinglish"]
@@ -452,7 +660,25 @@ def _digest_answer(user, parsed):
     return {"text": "\n".join(lines), "data": context["digest"]}
 
 
-def _help_answer(parsed):
+def _help_answer(user, parsed):
+    if not services.is_hod(user):
+        if parsed["hinglish"]:
+            return (
+                "Main ODRMS Smart Assistant hoon. Aap ye puch sakte hain (sirf aapki apni jankari):\n"
+                " • 'Meri next class kab hai?' / 'Abhi meri konsi class hai?'\n"
+                " • 'Aaj ka timetable' / 'Meri lectures dikhao'\n"
+                " • 'Attendance update kya hai?' (aapki submission status)\n"
+                " • 'Department updates' / 'Mere pending tasks'\n"
+                "Section A/B ki class data, student lists aur reports sirf HOD dekh sakte hain."
+            )
+        return (
+            "I am the ODRMS Smart Assistant. For your own information you can ask:\n"
+            " • 'What is my next class?' / 'Which class is running for me?'\n"
+            " • 'Show today's timetable' / 'My lectures'\n"
+            " • 'What is my attendance submission status?'\n"
+            " • 'Department updates' / 'My pending tasks'\n"
+            "Section A/B class data, student lists and reports are available to the HOD only."
+        )
     if parsed["hinglish"]:
         return (
             "Main ODRMS Smart Assistant hoon. Ye puch sakte hain:\n"
@@ -571,7 +797,7 @@ def answer_query(user, message):
         elif intent == "digest":
             result = _digest_answer(user, parsed)
         else:
-            result = _help_answer(parsed)
+            result = _help_answer(user, parsed)
     except Exception:
         # Never break the chatbot on an unexpected error; report honestly.
         raise

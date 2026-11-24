@@ -32,11 +32,6 @@ export default function Topbar({ onToggleSidebar }) {
 
             <div className="flex items-center gap-2.5 text-xs text-slate-500">
               <span className="flex items-center gap-2 font-medium text-slate-800 bg-offwhite border border-slate-200/80 px-2.5 py-1 rounded-xl shadow-2xs">
-                <img
-                  src="/cdgi-logo.png"
-                  alt="CDGI Logo"
-                  className="w-5 h-5 object-contain rounded-full"
-                />
                 <span className="font-semibold text-slate-800 hidden md:inline">
                   {user?.college || 'Chameli Devi Group of Institutions, Indore'}
                 </span>
