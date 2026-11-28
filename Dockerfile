@@ -11,7 +11,10 @@ RUN npm run build
 FROM python:3.13-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    DJANGO_DEBUG=False
+    DJANGO_DEBUG=False \
+    DJANGO_HOD_EMAIL=hod@cdgi.local \
+    DJANGO_HOD_PASSWORD=Demo@12345 \
+    DJANGO_HOD_FULL_NAME="Demo HOD"
 WORKDIR /app/backend
 COPY backend/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt

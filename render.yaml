@@ -5,6 +5,7 @@ services:
     plan: free
     dockerfilePath: ./Dockerfile
     dockerContext: .
+    dockerCommand: sh /app/backend/entrypoint.sh
     healthCheckPath: /api/health/
     envVars:
       - key: DJANGO_DEBUG
