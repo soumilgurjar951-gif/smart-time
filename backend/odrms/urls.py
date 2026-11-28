@@ -1,5 +1,21 @@
+from django.http import HttpResponse
 from django.conf import settings
 from django.conf.urls.static import static
+import os
+
+# Serve the built SPA (dist/) for non-API routes in DEBUG mode so a single
+# `runserver` serves both frontend and backend.
+_FRONTEND_DIST = os.path.join(settings.BASE_DIR.parent, "dist")
+_FRONTEND_INDEX = os.path.join(_FRONTEND_DIST, "index.html")
+
+
+def _serve_spa(request, path=""):
+    if os.path.exists(_FRONTEND_INDEX):
+        with open(_FRONTEND_INDEX, "rb") as f:
+            return HttpResponse(f.read(), content_type="text/html")
+    return HttpResponse(
+        "Frontend not built. Run `npm run build` at the project root.", status=503
+    )
 from django.contrib import admin
 from django.urls import include, path
 from rest_framework.decorators import api_view, permission_classes
@@ -40,3 +56,9 @@ urlpatterns = [
 
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+    # Serve built frontend assets (js/css) from dist/assets/.
+    urlpatterns += static("/assets/", document_root=os.path.join(_FRONTEND_DIST, "assets"))
+    # SPA fallback: serve the built frontend for any non-API, non-admin route.
+    from django.urls import re_path
+
+    urlpatterns += [re_path(r"^(?!api/|admin/|media/|assets/).*$", _serve_spa)]
