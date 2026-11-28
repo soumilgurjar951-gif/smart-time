@@ -1,19 +1,10 @@
 services:
   - type: web
     name: odrms
-    runtime: python
-    buildCommand: |
-      npm install
-      npm run build
-      cd backend
-      pip install -r requirements.txt
-      python manage.py collectstatic --noinput
-      python manage.py migrate
-      DJANGO_HOD_EMAIL=hod@cdgi.local DJANGO_HOD_PASSWORD=Demo@12345 DJANGO_HOD_FULL_NAME="Demo HOD" python manage.py create_hod --update-password
-      python manage.py seed_classes
-      python manage.py seed_data
-      python manage.py seed_assistant_demo
-    startCommand: cd backend && gunicorn odrms.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --timeout 120
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    startCommand: cd /app/backend && python manage.py migrate && (DJANGO_HOD_EMAIL=${DJANGO_HOD_EMAIL} DJANGO_HOD_PASSWORD=${DJANGO_HOD_PASSWORD} DJANGO_HOD_FULL_NAME="${DJANGO_HOD_FULL_NAME}" python manage.py create_hod --update-password || true) && python manage.py seed_classes && python manage.py seed_data && python manage.py seed_assistant_demo && gunicorn odrms.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --timeout 120
     envVars:
       - key: DJANGO_DEBUG
         value: "False"
