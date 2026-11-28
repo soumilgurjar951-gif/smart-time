@@ -26,6 +26,11 @@ SECRET_KEY = os.getenv(
 )
 DEBUG = env_bool("DJANGO_DEBUG", True)
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,.onrender.com")
+# Render sets the public hostname automatically; keep it allowed even if the
+# blueprint env var is missing.
+_render_host = os.getenv("RENDER_EXTERNAL_HOSTNAME")
+if _render_host and _render_host not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(_render_host)
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -92,9 +97,7 @@ DB_ENGINE = os.getenv("DB_ENGINE", "django.db.backends.mysql")
 _DATABASE_URL = os.getenv("DATABASE_URL")
 if _DATABASE_URL:
     DATABASES = {
-        "default": dj_database_url.parse(
-            _DATABASE_URL, conn_max_age=600, ssl_require=not DEBUG
-        )
+        "default": dj_database_url.parse(_DATABASE_URL, conn_max_age=600)
     }
 elif TESTING or DB_ENGINE == "django.db.backends.sqlite3" or DEBUG:
     DATABASES = {
@@ -147,6 +150,9 @@ CORS_ALLOWED_ORIGINS = env_list(
     "http://localhost:5173,http://127.0.0.1:5173",
 )
 CORS_ALLOW_CREDENTIALS = True
+CSRF_TRUSTED_ORIGINS = env_list(
+    "DJANGO_CSRF_TRUSTED_ORIGINS", "https://*.onrender.com"
+)
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (

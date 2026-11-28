@@ -3,7 +3,7 @@ import axios from 'axios';
 
 // Base Axios instance configured for future Node/Express/MongoDB backend connection
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5000/api',
+  baseURL: import.meta.env.VITE_API_URL || '/api',
   timeout: 10000,
   headers: {
     'Content-Type': 'application/json',

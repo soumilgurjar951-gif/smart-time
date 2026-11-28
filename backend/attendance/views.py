@@ -210,6 +210,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 "lecture__date",
                 "lecture__section",
                 "lecture__subject__code",
+                "lecture__subject__name",
                 "lecture__assigned_faculty__full_name",
             )
             .annotate(

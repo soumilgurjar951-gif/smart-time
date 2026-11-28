@@ -1,6 +1,7 @@
 """Seed realistic demo data so the Smart Assistant can be verified end-to-end.
 
 Creates (idempotently — skips when timetable rows already exist):
+- Demo faculty user accounts (fresh database only) so timetables have owners.
 - Weekly TimetableEntry grid (Mon–Fri) for Sections A and B.
 - Lecture occurrences for the next few working days (including today when it
   is a weekday): past lectures COMPLETED, a CANCELLED one and a substituted
@@ -35,6 +36,74 @@ SECTION_SUBJECTS = {
 PERIODS_PER_DAY = 6
 ROOMS = ["CSIT-101", "CSIT-102", "CSIT-103", "CSIT-104"]
 
+DEMO_FACULTY = [
+    {
+        "email": "shivani@cdgi.local",
+        "name": "Shivani Choube",
+        "code": "DEMO01",
+        "employee_id": "EMP-CSIT001",
+    },
+    {
+        "email": "akshay@cdgi.local",
+        "name": "Akshay Patidar",
+        "code": "DEMO02",
+        "employee_id": "EMP-CSIT002",
+    },
+    {
+        "email": "priya@cdgi.local",
+        "name": "Priya Verma",
+        "code": "DEMO03",
+        "employee_id": "EMP-CSIT003",
+    },
+    {
+        "email": "rahul@cdgi.local",
+        "name": "Rahul Sharma",
+        "code": "DEMO04",
+        "employee_id": "EMP-CSIT004",
+    },
+]
+
+
+def _ensure_demo_faculty():
+    """Create login-capable demo faculty on a fresh database (idempotent)."""
+    user_model = get_user_model()
+    for data in DEMO_FACULTY:
+        user = user_model.objects.filter(email=data["email"]).first()
+        if user is None:
+            user = user_model.objects.create_user(
+                email=data["email"],
+                password="Demo@12345",
+                full_name=data["name"],
+                role=user_model.Role.FACULTY,
+            )
+        profile, _ = FacultyProfile.objects.get_or_create(
+            faculty_code=data["code"],
+            defaults={
+                "user": user,
+                "full_name": data["name"],
+                "email": data["email"],
+                "employee_id": data["employee_id"],
+                "department": "CSIT",
+                "profile_status": FacultyProfile.ProfileStatus.VERIFIED,
+            },
+        )
+        updates = []
+        if profile.user_id is None:
+            profile.user = user
+            updates.append("user")
+        if not profile.full_name:
+            profile.full_name = data["name"]
+            updates.append("full_name")
+        if not profile.email:
+            profile.email = data["email"]
+            updates.append("email")
+        if not profile.employee_id:
+            profile.employee_id = data["employee_id"]
+            updates.append("employee_id")
+        if updates:
+            profile.save(update_fields=updates)
+
+
 
 class Command(BaseCommand):
     help = "Seed demo timetable/lecture/attendance data for Smart Assistant verification."
@@ -47,6 +116,8 @@ class Command(BaseCommand):
         if TimetableEntry.objects.exists() and not force:
             self.stdout.write(self.style.WARNING("Timetable rows already exist — skipping (use --force to reseed)."))
             return
+
+        _ensure_demo_faculty()
 
         year = AcademicYear.objects.first()
         sections = {s.code: s for s in Section.objects.all()}

@@ -1,6 +1,5 @@
 import apiClient from './api';
 
-const listData = (data) => (Array.isArray(data) ? data : data.results || []);
 const statusToUi = {
   PRESENT: 'Present',
   ABSENT: 'Absent',
@@ -15,22 +14,6 @@ const statusToApi = {
   Pending: 'PENDING',
   'Correction Requested': 'CORRECTION_REQUESTED',
 };
-
-function mapHistoryRecord(record) {
-  return {
-    id: record.id,
-    lectureId: String(record.lecture),
-    rollNo: record.roster_roll_number,
-    name: record.roster_name,
-    status: statusToUi[record.status] || record.status,
-    remarks: record.remarks,
-    date: record.lecture_date,
-    subjectCode: record.subject_code || '',
-    subjectName: record.subject_name || '',
-    section: `Section ${record.section}`,
-    facultyName: record.faculty_name || '',
-  };
-}
 
 export const attendanceService = {
   async getAttendanceForLecture(lecture) {
@@ -113,10 +96,27 @@ export const attendanceService = {
   },
 
   async getAttendanceHistory(filters = {}) {
-    const params = { ...filters };
-    if (params.section?.startsWith('Section ')) params.section = params.section.slice(-1);
-    const { data } = await apiClient.get('/attendance/', { params });
-    return listData(data).map(mapHistoryRecord);
+    const params = {};
+    if (filters.section?.startsWith('Section ')) params.section = filters.section.slice(-1);
+    // Use the aggregated per-lecture report: the raw record list is paginated
+    // and returns one row per student, which produced duplicate rows and
+    // blank Present/Total counts in the history table.
+    const { data } = await apiClient.get('/attendance/reports/', { params });
+    const rows = data.by_lecture || [];
+    return rows.map((row, index) => ({
+      id: `${row.lecture_id}-${index}`,
+      lectureId: String(row.lecture_id),
+      date: row['lecture__date'],
+      subjectCode: row['lecture__subject__code'] || '',
+      subjectName: row['lecture__subject__name'] || '',
+      section: `Section ${row['lecture__section']}`,
+      facultyName: row['lecture__assigned_faculty__full_name'] || '',
+      presentCount: row.present,
+      totalStudents: row.total,
+      attendanceRate: row.total
+        ? Number(((row.present / row.total) * 100).toFixed(1))
+        : 0,
+    }));
   },
 
   async getSectionSummary() {

@@ -7,7 +7,8 @@ absent), cancelled/substituted lecture reporting, role-based scoping
 handling, the daily digest and the NL query endpoint (English + Hinglish).
 """
 
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta
+from unittest.mock import patch
 
 from django.utils import timezone
 from rest_framework import status
@@ -226,9 +227,15 @@ class TimetableAssistantTests(AssistantBaseTestCase):
 
     def test_section_query_is_separated(self):
         self.authenticate(self.hod)
-        response = self.client.post(
-            "/api/assistant/query/", {"message": "B section ka schedule dikhao"}, format="json"
-        )
+        # Section schedules are weekday-based. Pin "now" to the weekday used by
+        # the timetable rows so this test is deterministic on weekends too.
+        day_index = list(TimetableEntry.Weekday.values).index(self.weekday)
+        target = self.today - timedelta(days=self.today.weekday() - day_index)
+        fixed_now = timezone.make_aware(datetime.combine(target, time(9, 0)))
+        with patch("assistant.services.local_now", return_value=fixed_now):
+            response = self.client.post(
+                "/api/assistant/query/", {"message": "B section ka schedule dikhao"}, format="json"
+            )
         text = response.json()["text"]
         self.assertIn("Section B", text)
         self.assertNotIn("Section A", text)
