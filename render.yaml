@@ -9,7 +9,10 @@ services:
       pip install -r requirements.txt
       python manage.py collectstatic --noinput
       python manage.py migrate
-      python manage.py loaddata 2>/dev/null || true
+      DJANGO_HOD_EMAIL=hod@cdgi.local DJANGO_HOD_PASSWORD=Demo@12345 DJANGO_HOD_FULL_NAME="Demo HOD" python manage.py create_hod --update-password
+      python manage.py seed_classes
+      python manage.py seed_data
+      python manage.py seed_assistant_demo
     startCommand: cd backend && gunicorn odrms.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --timeout 120
     envVars:
       - key: DJANGO_DEBUG
@@ -18,6 +21,12 @@ services:
         generateValue: true
       - key: DJANGO_ALLOWED_HOSTS
         value: ".onrender.com"
+      - key: DJANGO_HOD_EMAIL
+        value: "hod@cdgi.local"
+      - key: DJANGO_HOD_PASSWORD
+        value: "Demo@12345"
+      - key: DJANGO_HOD_FULL_NAME
+        value: "Demo HOD"
       - key: DATABASE_URL
         fromDatabase:
           name: odrms-db
