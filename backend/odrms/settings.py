@@ -92,7 +92,7 @@ WSGI_APPLICATION = "odrms.wsgi.application"
 import dj_database_url
 
 TESTING = "test" in sys.argv or os.getenv("DJANGO_TESTING") == "1"
-DB_ENGINE = os.getenv("DB_ENGINE", "django.db.backends.mysql")
+DB_ENGINE = os.getenv("DB_ENGINE", "django.db.backends.sqlite3")
 
 _DATABASE_URL = os.getenv("DATABASE_URL")
 if _DATABASE_URL:

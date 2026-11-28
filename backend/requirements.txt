@@ -18,5 +18,5 @@ django-celery-beat>=2.6,<2.8
 
 # Google Gmail API (OAuth 2.0)
 google-api-python-client>=2.0,<3.0
-google-auth-httplib2>=0.8,<1.0
+google-auth-httplib2>=0.4,<1.0
 google-auth-oauthlib>=1.2,<2.0
