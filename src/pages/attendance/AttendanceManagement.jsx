@@ -279,15 +279,15 @@ export default function AttendanceManagement() {
                 <div className="flex flex-wrap items-center gap-2">
                   <span
                     className={`px-3 py-2 rounded-xl text-xs font-bold border ${
-                      activeSession.submissionStatus === 'SUBMITTED'
+                      activeSession?.submissionStatus === 'SUBMITTED'
                         ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800'
-                        : activeSession.submissionStatus === 'CORRECTION_PENDING'
+                        : activeSession?.submissionStatus === 'CORRECTION_PENDING'
                           ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950 dark:text-rose-300 dark:border-rose-800'
                           : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950 dark:text-amber-300 dark:border-amber-800'
                     }`}
-                    title={`${activeSession.pending || 0} pending · ${activeSession.correctionRequested || 0} correction(s) requested`}
+                    title={`${activeSession?.pending || 0} pending · ${activeSession?.correctionRequested || 0} correction(s) requested`}
                   >
-                    {SESSION_STATUS_LABEL[activeSession.submissionStatus] || 'Not submitted'}
+                    {SESSION_STATUS_LABEL[activeSession?.submissionStatus] || 'Not submitted'}
                   </span>
                   <button
                     onClick={() => handleMarkAll('Present')}
