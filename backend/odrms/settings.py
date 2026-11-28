@@ -8,6 +8,9 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
+# Frontend build output (served as static files in production).
+FRONTEND_DIST = BASE_DIR.parent / "dist"
+
 
 def env_bool(name: str, default: bool = False) -> bool:
     return os.getenv(name, str(default)).lower() in {"1", "true", "yes", "on"}
@@ -22,7 +25,7 @@ SECRET_KEY = os.getenv(
     "unsafe-dev-secret-change-me-use-env-in-production-32b+",
 )
 DEBUG = env_bool("DJANGO_DEBUG", True)
-ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
+ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,.onrender.com")
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -50,6 +53,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -78,10 +82,21 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "odrms.wsgi.application"
 
+# Database: prefer DATABASE_URL (Postgres on Render/Heroku), fall back to SQLite
+# for local dev, or MySQL if explicitly configured.
+import dj_database_url
+
 TESTING = "test" in sys.argv or os.getenv("DJANGO_TESTING") == "1"
 DB_ENGINE = os.getenv("DB_ENGINE", "django.db.backends.mysql")
 
-if TESTING or DB_ENGINE == "django.db.backends.sqlite3":
+_DATABASE_URL = os.getenv("DATABASE_URL")
+if _DATABASE_URL:
+    DATABASES = {
+        "default": dj_database_url.parse(
+            _DATABASE_URL, conn_max_age=600, ssl_require=not DEBUG
+        )
+    }
+elif TESTING or DB_ENGINE == "django.db.backends.sqlite3" or DEBUG:
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
@@ -118,8 +133,10 @@ TIME_ZONE = "Asia/Kolkata"
 USE_I18N = True
 USE_TZ = True
 
-STATIC_URL = "static/"
+STATIC_URL = "/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
+STATICFILES_DIRS = [FRONTEND_DIST] if FRONTEND_DIST.exists() else []
+STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
 MEDIA_URL = "media/"
 MEDIA_ROOT = BASE_DIR / "media"
 

@@ -56,9 +56,9 @@ urlpatterns = [
 
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
-    # Serve built frontend assets (js/css) from dist/assets/.
-    urlpatterns += static("/assets/", document_root=os.path.join(_FRONTEND_DIST, "assets"))
-    # SPA fallback: serve the built frontend for any non-API, non-admin route.
-    from django.urls import re_path
 
-    urlpatterns += [re_path(r"^(?!api/|admin/|media/|assets/).*$", _serve_spa)]
+# SPA fallback: serve the built frontend for any non-API, non-admin, non-asset route.
+# In production, WhiteNoise serves /assets/* and /static/*; this covers deep links.
+from django.urls import re_path
+
+urlpatterns += [re_path(r"^(?!api/|admin/|media/|assets/|static/).*$", _serve_spa)]
